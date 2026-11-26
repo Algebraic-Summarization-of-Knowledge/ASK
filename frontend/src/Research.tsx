@@ -1,4 +1,5 @@
 ﻿import { useLayoutEffect, useRef, useState, type ComponentType } from "react";
+import ContextWeight from "./ContextWeight";
 import ModelComparisonResearch from "./ModelComparisonResearch";
 
 // Add each study here with its own report component.
@@ -14,6 +15,12 @@ const studies: {
     description:
       "Porównanie klasyfikacji par zdań z artykułów: wyniki benchmarku, przykłady pomyłek i wnioski z eksperymentu.",
     Report: ModelComparisonResearch,
+  },
+  {
+    id: "context-weight",
+    title: "Ustalenie progu okien kontekstowych",
+    description: "Wagi previous, lead i next oraz próg Youdena z sześciu badań.",
+    Report: ContextWeight,
   },
 ];
 

@@ -4,6 +4,7 @@ from assign_windows import assign_windows_to_source
 from context_windows import make_context_windows, sentences_from_json
 from embeddings import embed_windows
 from judge import pairs_from_groups
+from report import save_weight_report
 
 
 def windows_from_article(path: Path) -> list[dict]:
@@ -60,4 +61,45 @@ def analyze(folder: Path, source_name: str, other_names: list[str]) -> dict:
         "matches": matches,
         "pairs": pairs_from_groups(groups, other_names),
         "labels": ["duplicate", "fusion", "new", "delete"],
+    }
+
+
+def context_weight(
+    folder: Path,
+    source_name: str,
+    other_names: list[str],
+    lead: float,
+    previous: float,
+    nxt: float,
+    theta: float | None = None,
+) -> dict:
+    source = windows_from_article(folder / source_name)
+    others = [windows_from_article(folder / name) for name in other_names]
+    groups = assign_windows_to_source(source, others, lead, previous, nxt)
+    pairs = []
+    for group in groups:
+        for item in group["assigned"]:
+            pairs.append(
+                {
+                    "file": other_names[item["article_index"]],
+                    "score": item["score"],
+                    "lead": item["lead"],
+                    "previous": item["previous_cos"],
+                    "next": item["next_cos"],
+                    "source_index": group["source"]["index"],
+                    "other_index": item["index"],
+                    "source": group["source"]["leading"],
+                    "other": item["leading"],
+                }
+            )
+    if theta is not None:
+        pairs = [pair for pair in pairs if pair["score"] >= theta]
+    path = save_weight_report(folder.name, source_name, other_names, pairs, lead, previous, nxt, theta)
+    return {
+        "file": path,
+        "pairs": pairs,
+        "lead": lead,
+        "prev": previous,
+        "next": nxt,
+        "theta": theta,
     }

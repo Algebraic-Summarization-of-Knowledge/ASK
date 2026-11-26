@@ -1,3 +1,4 @@
+import numpy as np
 from sentence_transformers import SentenceTransformer
 
 
@@ -13,6 +14,14 @@ def _get_model() -> SentenceTransformer:
             local_files_only=True,
         )
     return _model
+
+
+def embed_texts(texts: list[str]) -> np.ndarray:
+    """Znormalizowane wektory MiniLM. Pusta lista zwraca tablicę (0, 384)."""
+    if not texts:
+        return np.zeros((0, 384), dtype=np.float32)
+    vectors = _get_model().encode(list(texts), normalize_embeddings=True)
+    return np.asarray(vectors, dtype=np.float32)
 
 
 def embed_windows(windows: list[dict]) -> list[dict]:

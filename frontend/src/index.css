@@ -100,9 +100,44 @@ h1 {
 .btn:focus-visible,
 .select:focus-visible,
 .file-box:focus-within,
-textarea:focus-visible {
+textarea:focus-visible,
+.weights input:focus-visible {
   outline: 1px solid #000;
   outline-offset: 2px;
+}
+
+.weights {
+  width: min(440px, 100%);
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 12px;
+}
+
+.weights label {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-align: center;
+}
+
+.weights input {
+  width: 100%;
+  border: 1px solid #000;
+  background: #fff;
+  padding: 10px 12px;
+  font: inherit;
+  color: inherit;
+  text-align: center;
+}
+
+.chart {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+}
+
+.chart svg {
+  font-size: 11px;
 }
 
 .bar,
@@ -318,6 +353,32 @@ textarea.field {
   text-align: center;
 }
 
+.findings {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  text-align: left;
+}
+
+.findings p {
+  margin: 0;
+}
+
+.findings code {
+  font-family: ui-monospace, "Cascadia Code", "Source Code Pro", Menlo, monospace;
+  font-size: 12px;
+}
+
+.findings .formula {
+  overflow-x: auto;
+}
+
+.findings .katex-display {
+  margin: 0.15em 0;
+  text-align: left;
+}
+
 .results {
   width: 100%;
   display: flex;
@@ -395,6 +456,11 @@ textarea.field {
 
 .grid th {
   font-weight: 600;
+}
+
+.grid tr.chosen td {
+  background: #000;
+  color: #fff;
 }
 
 .graphs {

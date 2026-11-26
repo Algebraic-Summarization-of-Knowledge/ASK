@@ -1,4 +1,5 @@
 import json
+import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
@@ -10,6 +11,7 @@ HOST = "127.0.0.1"
 PORT = 8000
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 CORPUS = PROJECT_ROOT / "corpus"
+sys.path.append(str(PROJECT_ROOT / "import"))
 
 
 def _list_topics() -> list[dict]:
@@ -56,6 +58,13 @@ class Handler(BaseHTTPRequestHandler):
                 {"labels": list(LABELS), "prompt": PRE_PROMPT, "model": MODEL, "models": list_models()}
             )
             return
+        if path == "/api/context-weight/result":
+            saved = PROJECT_ROOT / "data" / "weights" / "result.json"
+            if not saved.is_file():
+                self._write_json({"error": "Brak zapisanego wyniku."}, status_code=404)
+                return
+            self._write_json(json.loads(saved.read_text(encoding="utf-8")))
+            return
         if path != "/api/topics":
             self._write_json({"error": "Nieznany endpoint."}, status_code=404)
             return
@@ -96,6 +105,47 @@ class Handler(BaseHTTPRequestHandler):
                     _model(payload),
                 )
                 self._write_json({"file": path})
+                return
+            if self.path == "/api/import/extract":
+                from pdf import articles_from_files
+
+                self._write_json({"articles": articles_from_files(payload.get("files") or [])})
+                return
+            if self.path == "/api/import/convert":
+                from convert import convert_articles
+
+                self._write_json(
+                    convert_articles(
+                        list(payload.get("articles") or []),
+                        str(payload.get("source") or ""),
+                        [str(name) for name in payload.get("others") or [] if name],
+                    )
+                )
+                return
+            if self.path == "/api/context-weight/analyze":
+                from weights.run import analyze_corpus
+
+                self._write_json(analyze_corpus(CORPUS))
+                return
+            if self.path == "/api/context-weight":
+                from analyze import context_weight
+
+                lead = float(payload.get("lead"))
+                previous = float(payload.get("prev", payload.get("neighbor")))
+                nxt = float(payload.get("next", payload.get("neighbor")))
+                raw_theta = payload.get("theta")
+                theta = None if raw_theta is None else float(raw_theta)
+                weights = (lead, previous, nxt)
+                if any(value != value or value < 0 or value > 1 for value in weights):
+                    raise ValueError("Wagi previous, lead i next muszą być z zakresu 0–1.")
+                if lead == 0 and previous == 0 and nxt == 0:
+                    raise ValueError("Wagi są zerowe.")
+                folder = Path(str(payload.get("folder", ""))).name
+                source = Path(str(payload.get("source", ""))).name
+                others = [Path(str(name)).name for name in payload.get("others", []) if name]
+                if not folder or not source or not others:
+                    raise ValueError("Wybierz zbiór, source i co najmniej jeden inny artykuł.")
+                self._write_json(context_weight(CORPUS / folder, source, others, lead, previous, nxt, theta))
                 return
             if self.path != "/api/convert":
                 self._write_json({"error": "Nieznany endpoint."}, status_code=404)
