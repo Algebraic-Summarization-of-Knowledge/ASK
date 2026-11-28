@@ -279,6 +279,25 @@ function union(left: string[], right: string[]): string[] {
   return [...new Set([...left, ...right])].sort();
 }
 
+function postprocess(doc: Sentence[]): Sentence[] {
+  return doc.filter((sentence, index) => {
+    const redundant = doc.some((other, otherIndex) => {
+      if (index === otherIndex) return false;
+
+      // Czy wszystkie fakty tego zdania są w drugim?
+      if (!subset(sentence.atoms, other.atoms)) return false;
+
+      // Drugie zdanie zawiera więcej faktów - usuń obecne.
+      if (!subset(other.atoms, sentence.atoms)) return true;
+
+      // Zdania mają identyczną treść - zachowaj wcześniejsze.
+      return otherIndex < index;
+    });
+
+    return !redundant;
+  });
+}
+
 export function step(state: LoopState): LoopState {
   if (state.done) return state;
   const labeled = decisions(state.world, state.a, state.b);
@@ -286,8 +305,12 @@ export function step(state: LoopState): LoopState {
   const removedSet = new Set(removed);
   const pending = labeled.filter((item) => item.label === "new" || item.label === "fusion");
   if (pending.length === 0) {
+    const cleaned = postprocess(state.a);
+      console.log("A przed sprzątaniem:", JSON.stringify(state.a));
+  console.log("A po sprzątaniu:", JSON.stringify(cleaned));
     return {
       ...state,
+      a: postprocess(state.a),
       b: state.b.filter((sentence) => !removedSet.has(sentence.id)),
       done: true,
       iteration: state.iteration + 1,
@@ -363,7 +386,7 @@ export function assess(state: LoopState): Assessment {
     infectIn,
     redundant,
     leftover,
-    success: state.done && missing.length === 0 && infectIn.length === 0,
+    success: state.done && missing.length === 0 && infectIn.length === 0 && redundant.length === 0,
     iterations: state.log.length,
   };
 }
