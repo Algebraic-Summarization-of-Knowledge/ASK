@@ -58,6 +58,7 @@ export type World = {
 export type LoopState = {
   world: World;
   a: Sentence[];
+  aBeforeCleanup: Sentence[] | null;
   b: Sentence[];
   iteration: number;
   done: boolean;
@@ -76,6 +77,17 @@ export type Assessment = {
   success: boolean;
   iterations: number;
   comparisons: number;
+};
+
+export type BenchmarkRow = {
+  m: number;
+  runs: number;
+  meanComparisons: number;
+  meanIterations: number;
+  successPercent: number;
+  successBeforeCleanupPercent: number;
+  meanRedundantBeforeCleanup: number;
+  meanRedundantAfterCleanup: number;
 };
 
 export const DEFAULTS: Params = {
@@ -269,6 +281,7 @@ export function start(world: World, m = world.params.m): LoopState {
   return {
     world: { ...world, params: { ...world.params, m } },
     a: world.initialA.map((sentence) => ({ ...sentence, atoms: [...sentence.atoms] })),
+    aBeforeCleanup: null,
     b: world.initialB.map((sentence) => ({ ...sentence, atoms: [...sentence.atoms] })),
     iteration: 0,
     comparisons: 0,
@@ -312,11 +325,10 @@ export function step(state: LoopState): LoopState {
   const pending = labeled.filter((item) => item.label === "new" || item.label === "fusion");
   if (pending.length === 0) {
     const cleaned = postprocess(state.a);
-      console.log("A przed sprzątaniem:", JSON.stringify(state.a));
-  console.log("A po sprzątaniu:", JSON.stringify(cleaned));
     return {
       ...state,
-      a: postprocess(state.a),
+      a: cleaned,
+      aBeforeCleanup: state.a,
       b: state.b.filter((sentence) => !removedSet.has(sentence.id)),
       done: true,
       iteration: state.iteration + 1,
@@ -351,6 +363,7 @@ export function step(state: LoopState): LoopState {
   }
   return {
     ...state,
+    comparisons,
     a,
     b: state.b.filter((sentence) => !removedSet.has(sentence.id) && !pickedIds.has(sentence.id)),
     iteration: state.iteration + 1,
@@ -368,7 +381,8 @@ export function run(state: LoopState): LoopState {
   return current;
 }
 
-export function assess(state: LoopState): Assessment {
+export function assess(state: LoopState, stage: "beforeCleanup" | "afterCleanup" = "afterCleanup"): Assessment {
+  const a = stage === "beforeCleanup" ? state.aBeforeCleanup ?? state.a : state.a;
   const target = [
     ...new Set(
       [...state.world.initialA, ...state.world.initialB]
@@ -376,13 +390,13 @@ export function assess(state: LoopState): Assessment {
         .filter((atom) => atom.startsWith("f")),
     ),
   ].sort();
-  const covered = [...new Set(state.a.flatMap((sentence) => sentence.atoms).filter((atom) => atom.startsWith("f")))].sort();
+  const covered = [...new Set(a.flatMap((sentence) => sentence.atoms).filter((atom) => atom.startsWith("f")))].sort();
   const coveredSet = new Set(covered);
-  const infectIn = [...new Set(state.a.flatMap((sentence) => sentence.atoms).filter((atom) => atom.startsWith("x")))].sort();
+  const infectIn = [...new Set(a.flatMap((sentence) => sentence.atoms).filter((atom) => atom.startsWith("x")))].sort();
   const missing = target.filter((atom) => !coveredSet.has(atom));
-  const redundant = state.a
+  const redundant = a
     .filter((sentence) =>
-      state.a.some((other) => other.id !== sentence.id && subset(sentence.atoms, other.atoms)),
+      a.some((other) => other.id !== sentence.id && subset(sentence.atoms, other.atoms)),
     )
     .map((sentence) => sentence.id);
   const leftover = state.b.map((sentence) => sentence.id);
@@ -404,6 +418,49 @@ export function sweepM(world: World, fractions: number[]): { m: number; assessme
     const finished = run(start(world, m));
     return { m, assessment: assess(finished) };
   });
+}
+
+export async function benchmarkM(
+  params: Params,
+  fractions: number[],
+  onProgress?: (completed: number) => void,
+): Promise<BenchmarkRow[]> {
+  const snapshot = { ...params };
+  const totals = fractions.map((m) => ({
+    m, comparisons: 0, iterations: 0, successes: 0,
+    successesBeforeCleanup: 0, redundantBeforeCleanup: 0, redundantAfterCleanup: 0,
+  }));
+  const runs = 100;
+
+  for (let seed = 1; seed <= runs; seed += 1) {
+    // Każde M dostaje ten sam świat i zaczyna od jego stanu początkowego.
+    const world = generate({ ...snapshot, seed });
+    for (const total of totals) {
+      const finished = run(start(world, total.m));
+      const before = assess(finished, "beforeCleanup");
+      const result = assess(finished);
+      total.comparisons += result.comparisons;
+      total.iterations += result.iterations;
+      total.successes += Number(result.success);
+      total.successesBeforeCleanup += Number(before.success);
+      total.redundantBeforeCleanup += before.redundant.length;
+      total.redundantAfterCleanup += result.redundant.length;
+    }
+    onProgress?.(seed);
+    // Pozwól przeglądarce wyświetlić postęp pomiędzy losowaniami.
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  }
+
+  return totals.map((total) => ({
+    m: total.m,
+    runs,
+    meanComparisons: total.comparisons / runs,
+    meanIterations: total.iterations / runs,
+    successPercent: (total.successes / runs) * 100,
+    successBeforeCleanupPercent: (total.successesBeforeCleanup / runs) * 100,
+    meanRedundantBeforeCleanup: total.redundantBeforeCleanup / runs,
+    meanRedundantAfterCleanup: total.redundantAfterCleanup / runs,
+  }));
 }
 
 export function showAtoms(atoms: string[]): string {

@@ -4,6 +4,7 @@ import {
   DEFAULTS,
   assess,
   bandsOverlap,
+  benchmarkM,
   decisions,
   generate,
   run,
@@ -13,6 +14,7 @@ import {
   sweepM,
   type Assessment,
   type Atom,
+  type BenchmarkRow,
   type LoopState,
   type Params,
   type World,
@@ -183,6 +185,10 @@ export default function Playground({ hidden = false }: { hidden?: boolean }) {
   const [world, setWorld] = useState<World | null>(null);
   const [loop, setLoop] = useState<LoopState | null>(null);
   const [sweep, setSweep] = useState<{ m: number; assessment: Assessment }[] | null>(null);
+  const [benchmark, setBenchmark] = useState<BenchmarkRow[] | null>(null);
+  const [benchmarkRunning, setBenchmarkRunning] = useState(false);
+  const [benchmarkProgress, setBenchmarkProgress] = useState(0);
+  const [benchmarkError, setBenchmarkError] = useState<string | null>(null);
 
   function set<K extends keyof Params>(key: K, value: Params[K]) {
     setParams((current) => ({ ...current, [key]: value }));
@@ -196,6 +202,20 @@ export default function Playground({ hidden = false }: { hidden?: boolean }) {
     return generated;
   }
 
+  async function runBenchmark() {
+    setBenchmarkRunning(true);
+    setBenchmark(null);
+    setBenchmarkError(null);
+    setBenchmarkProgress(0);
+    try {
+      setBenchmark(await benchmarkM(params, SWEEP, setBenchmarkProgress));
+    } catch (error) {
+      setBenchmarkError(error instanceof Error ? error.message : "Nie udało się wykonać benchmarku.");
+    } finally {
+      setBenchmarkRunning(false);
+    }
+  }
+
   const current = loop && world ? decisions(world, loop.a, loop.b) : [];
 
   return (
@@ -203,7 +223,8 @@ export default function Playground({ hidden = false }: { hidden?: boolean }) {
       <p>
         Dokumenty A i B są podzbiorami kraty faktów. Macierz podobieństwa jest wylosowana raz i dalej się nie zmienia.
         Duplicate spada całe na początku tury. Potem losowo wchodzi M z puli new i fusion, bez pierwszeństwa żadnej z nich.
-        Delete zostaje poza dokumentem. Sukces to pełne pokrycie faktów właściwych i zero złośliwych w wyniku. Liczba zdań, które są podzbiorem innego, rośnie wraz z M: w jednej turze wchodzi ich więcej, zanim kolejne duplicate zdąży je wyłapać.
+        Delete zostaje poza dokumentem. Sukces to pełne pokrycie faktów właściwych, zero złośliwych i brak redundantnych zdań.
+        Większe M może zostawić więcej redundantnych zdań przed końcowym sprzątaniem; benchmark pokazuje wynik przed i po nim.
       </p>
       {bandsOverlap(params) ? (
         <p>
@@ -246,7 +267,51 @@ export default function Playground({ hidden = false }: { hidden?: boolean }) {
         >
           Porównaj M
         </Button>
+        <Button onClick={runBenchmark} disabled={benchmarkRunning}>
+          {benchmarkRunning ? `Benchmark: ${benchmarkProgress}/100` : "Benchmark 100 ziaren"}
+        </Button>
       </div>
+      {benchmarkRunning ? <p role="status">Przetworzono {benchmarkProgress} ze 100 ziaren.</p> : null}
+      {benchmarkError ? <p role="alert">{benchmarkError}</p> : null}
+      {benchmark ? (
+        <>
+          <p>
+            Benchmark dla ziaren 1-100, według ustawień formularza z chwili uruchomienia.
+            Pole ziarna i pojedyncza wartość M są zastępowane wartościami benchmarku.
+            Każde M jest sprawdzane na tych samych światach. Oceniamy ten sam przebieg przed i po końcowym sprzątaniu.
+            Redundantne zdanie to takie, którego wszystkie fakty zawiera inne pojedyncze zdanie, identyczne zdania
+            są liczone jako redundantne każde z osobna.
+            Średnia liczba redundantnych zdań to liczba zdań na jedną próbę.
+            Na przykład 2,8 oznacza średnio 2,8 zdania na próbę w 100 próbach.
+            Porównania obejmują obliczenia podobieństwa zdań w pętli.
+          </p>
+          <table className="grid summary">
+            <caption>Benchmark 100 ziaren</caption>
+            <thead>
+              <tr>
+                <th>M</th>
+                <th>próby</th>
+                <th>średnia liczba porównań</th>
+                <th>średnia liczba tur</th>
+                <th>Średnia liczba redundantnych zdań przed sprzątaniem</th>
+                <th>Średnia liczba redundantnych zdań po sprzątaniu</th>
+              </tr>
+            </thead>
+            <tbody>
+              {benchmark.map((row) => (
+                <tr key={row.m}>
+                  <td>{row.m}</td>
+                  <td>{row.runs}</td>
+                  <td>{row.meanComparisons.toLocaleString("pl-PL", { maximumFractionDigits: 2 })}</td>
+                  <td>{row.meanIterations.toLocaleString("pl-PL", { maximumFractionDigits: 2 })}</td>
+                  <td>{row.meanRedundantBeforeCleanup.toLocaleString("pl-PL", { maximumFractionDigits: 2 })}</td>
+                  <td>{row.meanRedundantAfterCleanup.toLocaleString("pl-PL", { maximumFractionDigits: 2 })}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      ) : null}
       {loop ? (
         <>
           <Verdict state={loop} />
