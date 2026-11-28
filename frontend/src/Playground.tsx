@@ -304,6 +304,7 @@ export default function Playground({ hidden = false }: { hidden?: boolean }) {
             <tr>
               <th>M</th>
               <th>tury</th>
+              <th>porównania zdań</th>
               <th>brakujące fakty</th>
               <th>złośliwe w wyniku</th>
               <th>redundantne zdania</th>
@@ -315,6 +316,7 @@ export default function Playground({ hidden = false }: { hidden?: boolean }) {
               <tr key={row.m} className={row.assessment.success ? "chosen" : ""}>
                 <td>{row.m}</td>
                 <td>{row.assessment.iterations}</td>
+                <td>{row.assessment.comparisons}</td>
                 <td>{row.assessment.missing.join(", ") || "0"}</td>
                 <td>{row.assessment.infectIn.join(", ") || "0"}</td>
                 <td>{row.assessment.redundant.length}</td>

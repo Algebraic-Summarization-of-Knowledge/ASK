@@ -62,6 +62,7 @@ export type LoopState = {
   iteration: number;
   done: boolean;
   log: Iteration[];
+  comparisons: number;
   rng: () => number;
 };
 
@@ -74,6 +75,7 @@ export type Assessment = {
   leftover: string[];
   success: boolean;
   iterations: number;
+  comparisons: number;
 };
 
 export const DEFAULTS: Params = {
@@ -269,6 +271,7 @@ export function start(world: World, m = world.params.m): LoopState {
     a: world.initialA.map((sentence) => ({ ...sentence, atoms: [...sentence.atoms] })),
     b: world.initialB.map((sentence) => ({ ...sentence, atoms: [...sentence.atoms] })),
     iteration: 0,
+    comparisons: 0,
     done: false,
     log: [],
     rng: mulberry32(world.params.seed + 1009),
@@ -300,6 +303,9 @@ function postprocess(doc: Sentence[]): Sentence[] {
 
 export function step(state: LoopState): LoopState {
   if (state.done) return state;
+
+  const comparisons = state.comparisons + state.b.length * state.a.length;
+
   const labeled = decisions(state.world, state.a, state.b);
   const removed = labeled.filter((item) => item.label === "duplicate").map((item) => item.sentence.id);
   const removedSet = new Set(removed);
@@ -314,6 +320,7 @@ export function step(state: LoopState): LoopState {
       b: state.b.filter((sentence) => !removedSet.has(sentence.id)),
       done: true,
       iteration: state.iteration + 1,
+      comparisons,
       log: [...state.log, { removed, applied: [], pending: 0 }],
     };
   }
@@ -388,6 +395,7 @@ export function assess(state: LoopState): Assessment {
     leftover,
     success: state.done && missing.length === 0 && infectIn.length === 0 && redundant.length === 0,
     iterations: state.log.length,
+    comparisons: state.comparisons,
   };
 }
 
