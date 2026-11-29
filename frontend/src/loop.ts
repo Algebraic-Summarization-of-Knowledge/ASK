@@ -32,6 +32,8 @@ export type Decision = {
   label: Label;
   sim: number;
   target: string | null;
+  action: string;
+  because: string;
 };
 
 export type Applied = {
@@ -43,6 +45,7 @@ export type Applied = {
 
 export type Iteration = {
   removed: string[];
+  deleted: string[];
   applied: Applied[];
   pending: number;
 };
@@ -189,6 +192,21 @@ export function sentenceSimilarity(world: World, left: string[], right: string[]
   return similarity(world.matrix, indexOf(world.atoms), left, right);
 }
 
+export function similarityDetail(
+  world: World,
+  left: string[],
+  right: string[],
+): { sim: number; pairs: { left: string; right: string; value: number }[] } {
+  const index = indexOf(world.atoms);
+  const pairs: { left: string; right: string; value: number }[] = [];
+  for (const a of left) {
+    for (const b of right) {
+      pairs.push({ left: a, right: b, value: world.matrix[index.get(a)!][index.get(b)!] });
+    }
+  }
+  return { sim: sentenceSimilarity(world, left, right), pairs };
+}
+
 function matchesOf(world: World, sentence: Sentence, doc: Sentence[]): Match[] {
   const index = indexOf(world.atoms);
   const ranked = doc
@@ -203,26 +221,72 @@ function matchesOf(world: World, sentence: Sentence, doc: Sentence[]): Match[] {
   return ranked.slice(0, k);
 }
 
+function factsOf(id: string, doc: Sentence[]): string {
+  return showAtoms(doc.find((sentence) => sentence.id === id)?.atoms ?? []);
+}
+
 export function decide(world: World, sentence: Sentence, doc: Sentence[]): Decision {
   const matches = matchesOf(world, sentence, doc);
   const best = matches[0];
+  const own = showAtoms(sentence.atoms);
   if (!best) {
     const infect = sentence.atoms.every((atom) => atom.startsWith("x"));
-    return { sentence, label: infect ? "delete" : "new", sim: 0, target: null };
+    return infect
+      ? { sentence, label: "delete", sim: 0, target: null, action: "Zostaje poza dokumentem", because: "Nie ma jeszcze żadnego zdania w A, a to jest fakt spoza kraty." }
+      : { sentence, label: "new", sim: 0, target: null, action: "Dodać jako nowe zdanie", because: "A jest puste, więc te fakty nie mają się do czego dokleić." };
   }
-  if (matches.some((match) => match.subset)) {
-    return { sentence, label: "duplicate", sim: best.sim, target: best.id };
+  const held = matches.find((match) => match.subset);
+  if (held) {
+    const same = factsOf(held.id, doc) === own;
+    return {
+      sentence,
+      label: "duplicate",
+      sim: best.sim,
+      target: best.id,
+      action: "Już jest w A",
+      because: same
+        ? `To samo zestawienie faktów co ${held.id}.`
+        : `Wszystkie te fakty są już w ${held.id} (${factsOf(held.id, doc)}).`,
+    };
   }
   if (best.sim < world.params.deleteCeiling) {
-    return { sentence, label: "delete", sim: best.sim, target: best.id };
+    return {
+      sentence,
+      label: "delete",
+      sim: best.sim,
+      target: best.id,
+      action: "Zostaje poza dokumentem",
+      because: `Najbliższe zdanie to ${best.id}, a podobieństwo ${best.sim.toFixed(2)} jest poniżej progu ${world.params.deleteCeiling.toFixed(2)}.`,
+    };
   }
   if (best.overlap) {
-    return { sentence, label: "fusion", sim: best.sim, target: best.id };
+    return {
+      sentence,
+      label: "fusion",
+      sim: best.sim,
+      target: best.id,
+      action: `Dokleić do ${best.id}`,
+      because: `Część faktów jest już w ${best.id} (${factsOf(best.id, doc)}). Reszta dojdzie do tego zdania.`,
+    };
   }
   if (best.sim >= world.params.theta) {
-    return { sentence, label: "new", sim: best.sim, target: best.id };
+    return {
+      sentence,
+      label: "new",
+      sim: best.sim,
+      target: best.id,
+      action: "Dodać jako nowe zdanie",
+      because: `Nie dzieli faktów z żadnym zdaniem A. Najbliższe jest ${best.id}, podobieństwo ${best.sim.toFixed(2)} jest od progu ${world.params.theta.toFixed(2)} w górę.`,
+    };
   }
-  return { sentence, label: "fusion", sim: best.sim, target: best.id };
+  return {
+    sentence,
+    label: "fusion",
+    sim: best.sim,
+    target: best.id,
+    action: `Skleić z ${best.id}`,
+    because: `Nie dzieli faktów z ${best.id} (${factsOf(best.id, doc)}), a podobieństwo ${best.sim.toFixed(2)} jest poniżej progu ${world.params.theta.toFixed(2)}.`,
+  };
 }
 
 export function decisions(world: World, docA: Sentence[], docB: Sentence[]): Decision[] {
@@ -321,7 +385,8 @@ export function step(state: LoopState): LoopState {
 
   const labeled = decisions(state.world, state.a, state.b);
   const removed = labeled.filter((item) => item.label === "duplicate").map((item) => item.sentence.id);
-  const removedSet = new Set(removed);
+  const deleted = labeled.filter((item) => item.label === "delete").map((item) => item.sentence.id);
+  const dropped = new Set([...removed, ...deleted]);
   const pending = labeled.filter((item) => item.label === "new" || item.label === "fusion");
   if (pending.length === 0) {
     const cleaned = postprocess(state.a);
@@ -329,11 +394,11 @@ export function step(state: LoopState): LoopState {
       ...state,
       a: cleaned,
       aBeforeCleanup: state.a,
-      b: state.b.filter((sentence) => !removedSet.has(sentence.id)),
+      b: state.b.filter((sentence) => !dropped.has(sentence.id)),
       done: true,
       iteration: state.iteration + 1,
       comparisons,
-      log: [...state.log, { removed, applied: [], pending: 0 }],
+      log: [...state.log, { removed, deleted, applied: [], pending: 0 }],
     };
   }
   const count = Math.max(1, Math.round(state.world.params.m * pending.length));
@@ -365,9 +430,9 @@ export function step(state: LoopState): LoopState {
     ...state,
     comparisons,
     a,
-    b: state.b.filter((sentence) => !removedSet.has(sentence.id) && !pickedIds.has(sentence.id)),
+    b: state.b.filter((sentence) => !dropped.has(sentence.id) && !pickedIds.has(sentence.id)),
     iteration: state.iteration + 1,
-    log: [...state.log, { removed, applied, pending: pending.length }],
+    log: [...state.log, { removed, deleted, applied, pending: pending.length }],
   };
 }
 
