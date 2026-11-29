@@ -1,5 +1,6 @@
 import { useState } from "react";
 import Button from "./components/Button";
+import ButtonBar from "./components/ButtonBar";
 import {
   DEFAULTS,
   assess,
@@ -7,16 +8,16 @@ import {
   benchmarkM,
   decisions,
   generate,
-  run,
   showAtoms,
+  similarityDetail,
   start,
   step,
   sweepM,
   type Assessment,
-  type Atom,
   type BenchmarkRow,
   type LoopState,
   type Params,
+  type Sentence,
   type World,
 } from "./loop";
 
@@ -79,85 +80,288 @@ function Verdict({ state }: { state: LoopState }) {
   );
 }
 
-function FactGraph({ world }: { world: World }) {
-  const width = 560;
-  const height = 460;
-  const facts = world.atoms.filter((atom) => atom.kind === "fact");
-  const infects = world.atoms.filter((atom) => atom.kind === "infect");
-  const place = new Map<string, { x: number; y: number }>();
-  facts.forEach((atom, index) => {
-    const angle = -Math.PI / 2 + (2 * Math.PI * index) / facts.length;
-    place.set(atom.id, {
-      x: width / 2 + 168 * Math.cos(angle),
-      y: 188 + 148 * Math.sin(angle),
-    });
+function contains(inner: string[], outer: string[]): boolean {
+  const have = new Set(outer);
+  return inner.every((atom) => have.has(atom));
+}
+
+function SentenceStar({
+  center,
+  leaves,
+}: {
+  center: Sentence;
+  leaves: { sentence: Sentence; sim: number; best: boolean }[];
+}) {
+  const size = 420;
+  const cx = size / 2;
+  const cy = size / 2;
+  const radius = 150;
+  const points = leaves.map((_, index) => {
+    const angle = (2 * Math.PI * index) / Math.max(leaves.length, 1) - Math.PI / 2;
+    return { x: cx + radius * Math.cos(angle), y: cy + radius * Math.sin(angle) };
   });
-  infects.forEach((atom, index) => {
-    const span = Math.max(infects.length - 1, 1);
-    place.set(atom.id, {
-      x: width / 2 + (index - (infects.length - 1) / 2) * Math.min(90, 360 / span),
-      y: 400,
-    });
-  });
-  const at = (atom: Atom) => place.get(atom.id)!;
-  const edges: { a: Atom; b: Atom; value: number }[] = [];
-  for (let i = 0; i < world.atoms.length; i += 1) {
-    for (let j = i + 1; j < world.atoms.length; j += 1) {
-      edges.push({ a: world.atoms[i], b: world.atoms[j], value: world.matrix[i][j] });
-    }
-  }
 
   return (
-    <figure className="play-graph">
-      <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Graf podobieństwa faktów">
-        {edges.map((edge) => {
-          const from = at(edge.a);
-          const to = at(edge.b);
-          const infect = edge.a.kind === "infect" || edge.b.kind === "infect";
-          const midX = (from.x + to.x) / 2;
-          const midY = (from.y + to.y) / 2;
+    <figure className="play-star">
+      <svg viewBox={`0 0 ${size} ${size}`} role="img" aria-label={`Powiązania zdania ${center.id}`}>
+        {leaves.map((leaf, index) => {
+          const point = points[index];
           return (
-            <g key={`${edge.a.id}-${edge.b.id}`}>
+            <g key={leaf.sentence.id}>
               <line
-                x1={from.x}
-                y1={from.y}
-                x2={to.x}
-                y2={to.y}
+                x1={cx}
+                y1={cy}
+                x2={point.x}
+                y2={point.y}
                 stroke="#000"
-                strokeWidth={infect ? 1 : 1 + edge.value}
-                strokeOpacity={infect ? 0.18 : 0.25 + edge.value * 0.6}
+                strokeWidth={leaf.best ? 2.5 : 1}
               />
-              {infect ? null : (
-                <text x={midX} y={midY} textAnchor="middle" dominantBaseline="middle" className="play-edge">
-                  {edge.value.toFixed(2)}
-                </text>
-              )}
-            </g>
-          );
-        })}
-        {world.atoms.map((atom) => {
-          const point = at(atom);
-          const infect = atom.kind === "infect";
-          return (
-            <g key={atom.id}>
-              <circle cx={point.x} cy={point.y} r={16} fill={infect ? "#fff" : "#000"} stroke="#000" />
-              <text
-                x={point.x}
-                y={point.y}
-                textAnchor="middle"
-                dominantBaseline="middle"
-                className={infect ? "play-node" : "play-node on"}
-              >
-                {atom.id}
+              <text x={(cx + point.x) / 2} y={(cy + point.y) / 2} textAnchor="middle" className="play-edge">
+                {leaf.sim.toFixed(2)}
+              </text>
+              <circle cx={point.x} cy={point.y} r="8" />
+              <text x={point.x} y={point.y + 22} fontSize="11" textAnchor="middle">
+                {leaf.sentence.id} {showAtoms(leaf.sentence.atoms)}
               </text>
             </g>
           );
         })}
+        <circle cx={cx} cy={cy} r="10" />
+        <text x={cx} y={cy - 18} fontSize="12" textAnchor="middle">
+          {center.id} {showAtoms(center.atoms)}
+        </text>
       </svg>
-      <figcaption>
-        Węzły to fakty. Waga krawędzi jest z macierzy i nie zmienia się w turach. Puste węzły to fakty złośliwe, ich krawędzie mają jedną sztywną wagę.
-      </figcaption>
     </figure>
+  );
+}
+
+function trace(world: World): LoopState[] {
+  const frames = [start(world)];
+  let guard = 0;
+  while (!frames[frames.length - 1].done && guard < 1000) {
+    frames.push(step(frames[frames.length - 1]));
+    guard += 1;
+  }
+  return frames;
+}
+
+type Stage = { kind: "classify" | "apply"; before: LoopState; after: LoopState };
+
+function stagesOf(frames: LoopState[]): Stage[] {
+  const stages: Stage[] = [];
+  for (let i = 1; i < frames.length; i += 1) {
+    const before = frames[i - 1];
+    const after = frames[i];
+    const turn = after.log[after.log.length - 1];
+    stages.push({ kind: "classify", before, after });
+    if (turn.pending > 0 || turn.applied.length > 0) stages.push({ kind: "apply", before, after });
+  }
+  return stages;
+}
+
+function classLine(item: { sentence: { id: string; atoms: string[] }; label: string; target: string | null }): string {
+  const atoms = showAtoms(item.sentence.atoms);
+  if (item.label === "fusion") return `${item.sentence.id} ${atoms} — fusion z ${item.target}`;
+  if (item.label === "new") return `${item.sentence.id} ${atoms} — new, nowe zdanie na końcu A`;
+  if (item.label === "delete") return `${item.sentence.id} ${atoms} — delete`;
+  return `${item.sentence.id} ${atoms} — duplicate`;
+}
+
+function StepBody({
+  world,
+  before,
+  after,
+  index,
+  kind,
+}: {
+  world: World;
+  before: LoopState;
+  after: LoopState;
+  index: number;
+  kind: "classify" | "apply";
+}) {
+  const turn = after.log[after.log.length - 1];
+  const compared = before.b.length * before.a.length;
+  const removed = turn.removed.length > 0 ? turn.removed.join(", ") : "żadne";
+  const deleted = turn.deleted.length > 0 ? turn.deleted.join(", ") : "żadne";
+  const entered =
+    turn.applied.length === 0
+      ? "Z puli nic nie weszło."
+      : `Weszło ${turn.applied.length} z ${turn.pending}: ${turn.applied
+          .map((item) =>
+            item.label === "fusion"
+              ? `${item.sentence} fusion, fakty łączą się z ${item.target}`
+              : `${item.sentence} new, dokłada się na końcu A`,
+          )
+          .join("; ")}.`;
+  const items = decisions(world, before.a, before.b);
+  const pool = items.filter((item) => item.label === "new" || item.label === "fusion");
+  const appliedIds = new Set(turn.applied.map((item) => item.sentence));
+  const dropped = (after.aBeforeCleanup ?? []).filter((sentence) => !after.a.some((kept) => kept.id === sentence.id));
+
+  return (
+    <article className="play-step">
+      <h3>
+        Krok {index}. {kind === "classify" ? "Klasyfikacja." : "Losowe M."}
+      </h3>
+      {kind === "classify" ? (
+        <p>
+          Wagi zdań są policzone ({compared} porównań), A jeszcze się nie zmienia. Fusion:{" "}
+          {pool.filter((item) => item.label === "fusion").map((item) => item.sentence.id).join(", ") || "żadne"}. New:{" "}
+          {pool.filter((item) => item.label === "new").map((item) => item.sentence.id).join(", ") || "żadne"}. Delete:{" "}
+          {deleted}. Duplicate: {removed}.
+          {pool.length === 0
+            ? " Pula fusion i new jest pusta, więc kolejnego M nie ma i pętla się kończy."
+            : " Następny krok losuje M% tylko z fusion i new. Kolejne M jest dopiero po następnej klasyfikacji."}
+        </p>
+      ) : (
+        <p>
+          Pula fusion i new: {turn.pending}. M = {before.world.params.m}, czyli{" "}
+          {before.world.params.m} × {turn.pending} = {(before.world.params.m * turn.pending).toFixed(2)}, po zaokrągleniu{" "}
+          {Math.round(before.world.params.m * turn.pending)}
+          {Math.round(before.world.params.m * turn.pending) < 1 ? ". Z niepustej puli wchodzi co najmniej 1" : ""}. {entered}{" "}
+          Delete wypadają z kolejki: {deleted}. Duplicate wypadają: {removed}.
+          {pool.filter((item) => !appliedIds.has(item.sentence.id)).length === 0
+            ? " Na kolejne M nic nie zostaje."
+            : ` Na kolejne M, dopiero po nowej klasyfikacji, zostaje: ${pool
+                .filter((item) => !appliedIds.has(item.sentence.id))
+                .map((item) => item.sentence.id)
+                .join(", ")}.`}
+        </p>
+      )}
+      <ul className="play-pairs">
+        {items.length === 0 ? (
+          <li>Kolejka B jest pusta.</li>
+        ) : (
+          items.map((item) => <li key={item.sentence.id}>{classLine(item)}</li>)
+        )}
+      </ul>
+      {after.done ? (
+        <p>
+          {dropped.length > 0
+            ? `Sprzątanie na końcu usuwa zdania, które są podzbiorem innego zdania: ${dropped.map((sentence) => sentence.id).join(", ")}.`
+            : "Sprzątanie na końcu nie usuwa żadnego zdania."}
+        </p>
+      ) : null}
+      {kind === "apply" ? null : (
+        <p>
+          Podobieństwo dwóch zdań jest średnią wag fakt–fakt. Zdanie z 1 faktem i zdanie z 3 faktami dają 3 pary. Każda para
+          bierze wagę z macierzy na dole strony. Średnia tych wag jest liczbą na krawędzi grafu. Grubsza krawędź prowadzi do
+          zdania A o najwyższej średniej.
+        </p>
+      )}
+      {kind === "apply" ? null : (
+        <p>Graf pod każdym zdaniem B jest jak graf okien w DiverseSumm: środek to to zdanie, liście to zdania A.</p>
+      )}
+      {kind === "apply"
+        ? null
+        : items.map((item) => (
+        <section key={item.sentence.id} className="play-step">
+          <h3>
+            {item.sentence.id} {showAtoms(item.sentence.atoms)} — {item.label}
+          </h3>
+          <p>{item.because}</p>
+          {before.a.length === 0 ? (
+            <p>W A nie ma zdań, więc nie ma par do uśrednienia.</p>
+          ) : (
+            <ul className="play-pairs">
+              {before.a.map((other) => {
+                const detail = similarityDetail(world, item.sentence.atoms, other.atoms);
+                const nearest = other.id === item.target;
+                const held = contains(item.sentence.atoms, other.atoms);
+                return (
+                  <li key={other.id}>
+                    {other.id} ({showAtoms(other.atoms)}):{" "}
+                    {detail.pairs.map((pair) => `${pair.left}–${pair.right} ${pair.value.toFixed(2)}`).join(", ")}. Par{" "}
+                    {detail.pairs.length}, średnia {detail.sim.toFixed(2)}.
+                    {nearest ? " Najbliższe." : ""}
+                    {held ? " Zawiera wszystkie fakty tego zdania." : ""}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          <SentenceStar
+            center={item.sentence}
+            leaves={before.a.map((other) => ({
+              sentence: other,
+              sim: similarityDetail(world, item.sentence.atoms, other.atoms).sim,
+              best: other.id === item.target,
+            }))}
+          />
+        </section>
+      ))}
+      <div className="play-docs">
+        <Doc
+          title={kind === "classify" ? "A w tej klasyfikacji" : "A po tym M"}
+          sentences={kind === "classify" ? before.a : after.a}
+        />
+        <Doc
+          title={kind === "classify" ? "B w tej klasyfikacji" : "B po tym M"}
+          sentences={kind === "classify" ? before.b : after.b}
+        />
+      </div>
+    </article>
+  );
+}
+
+function Lattice({ world, loop }: { world: World; loop: LoopState }) {
+  const facts = world.atoms.filter((atom) => atom.kind === "fact");
+  const infects = world.atoms.filter((atom) => atom.kind === "infect");
+  const columns = [...facts, ...infects];
+  const turn = loop.log[loop.log.length - 1];
+  const moved = new Set([...(turn?.removed ?? []), ...(turn?.applied.map((item) => item.sentence) ?? [])]);
+
+  function rows(title: string, sentences: { id: string; atoms: string[] }[]) {
+    return (
+      <>
+        <tr>
+          <th colSpan={columns.length + 1}>{title}</th>
+        </tr>
+        {sentences.length === 0 ? (
+          <tr>
+            <td colSpan={columns.length + 1}>pusto</td>
+          </tr>
+        ) : (
+          sentences.map((sentence) => (
+            <tr key={sentence.id} className={moved.has(sentence.id) ? "play-moved" : undefined}>
+              <th>{sentence.id}</th>
+              {columns.map((atom) => (
+                <td key={atom.id}>{sentence.atoms.includes(atom.id) ? atom.id : ""}</td>
+              ))}
+            </tr>
+          ))
+        )}
+      </>
+    );
+  }
+
+  return (
+    <table className="grid summary play-lattice">
+      <caption>
+        {loop.iteration === 0
+          ? "Stan początkowy. Następny wykonuje pierwszy krok."
+          : `Po kroku ${loop.iteration}${loop.done ? ", pętla skończona" : ""}. ${
+              turn
+                ? `Z kolejki wypadło: ${[...turn.removed, ...turn.deleted].join(", ") || "nic"}. Weszło: ${
+                    turn.applied.map((item) => item.sentence).join(", ") || "nic"
+                  }.`
+                : ""
+            }`}
+      </caption>
+      <thead>
+        <tr>
+          <th>Zdanie</th>
+          {columns.map((atom) => (
+            <th key={atom.id}>{atom.id}</th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {rows("Dokument A", loop.a)}
+        {rows("Kolejka B", loop.b)}
+      </tbody>
+    </table>
   );
 }
 
@@ -183,9 +387,12 @@ function Doc({ title, sentences }: { title: string; sentences: { id: string; ato
 export default function Playground({ hidden = false }: { hidden?: boolean }) {
   const [params, setParams] = useState<Params>(DEFAULTS);
   const [world, setWorld] = useState<World | null>(null);
-  const [loop, setLoop] = useState<LoopState | null>(null);
+  const [frames, setFrames] = useState<LoopState[]>([]);
+  const [cursor, setCursor] = useState(0);
+  const [showLattice, setShowLattice] = useState(false);
   const [sweep, setSweep] = useState<{ m: number; assessment: Assessment }[] | null>(null);
   const [benchmark, setBenchmark] = useState<BenchmarkRow[] | null>(null);
+  const [showBenchmark, setShowBenchmark] = useState(true);
   const [benchmarkRunning, setBenchmarkRunning] = useState(false);
   const [benchmarkProgress, setBenchmarkProgress] = useState(0);
   const [benchmarkError, setBenchmarkError] = useState<string | null>(null);
@@ -196,8 +403,11 @@ export default function Playground({ hidden = false }: { hidden?: boolean }) {
 
   function build(next = params): World {
     const generated = generate(next);
+    const frames = trace(generated);
     setWorld(generated);
-    setLoop(start(generated));
+    setFrames(frames);
+    setCursor(0);
+    setShowLattice(false);
     setSweep(null);
     return generated;
   }
@@ -205,6 +415,7 @@ export default function Playground({ hidden = false }: { hidden?: boolean }) {
   async function runBenchmark() {
     setBenchmarkRunning(true);
     setBenchmark(null);
+    setShowBenchmark(true);
     setBenchmarkError(null);
     setBenchmarkProgress(0);
     try {
@@ -216,15 +427,17 @@ export default function Playground({ hidden = false }: { hidden?: boolean }) {
     }
   }
 
-  const current = loop && world ? decisions(world, loop.a, loop.b) : [];
+  const stages = stagesOf(frames);
+  const stage = stages[cursor] ?? null;
+  const finished = frames.length > 0 ? frames[frames.length - 1] : null;
 
   return (
     <section className="panel wide playground" hidden={hidden}>
       <p>
-        Dokumenty A i B są podzbiorami kraty faktów. Macierz podobieństwa jest wylosowana raz i dalej się nie zmienia.
-        Duplicate spada całe na początku tury. Potem losowo wchodzi M z puli new i fusion, bez pierwszeństwa żadnej z nich.
-        Delete zostaje poza dokumentem. Sukces to pełne pokrycie faktów właściwych, zero złośliwych i brak redundantnych zdań.
-        Większe M może zostawić więcej redundantnych zdań przed końcowym sprzątaniem; benchmark pokazuje wynik przed i po nim.
+        Dokumenty A i B są podzbiorami kraty faktów. Macierz podobieństwa faktów jest wylosowana raz i dalej się nie zmienia.
+        Klasyfikacja i losowanie M są osobnymi krokami. Najpierw widać, które zdanie jest new, które fusion, które delete, a które duplicate. Potem losowe M bierze część fusion i new. Kolejne M jest dopiero po nowej klasyfikacji.
+        W turze każde zdanie B dostaje podobieństwo do każdego zdania A. To średnia wag wszystkich par faktów, po jednym z każdego zdania.
+        Sukces to pełne pokrycie faktów właściwych, zero złośliwych i brak redundantnych zdań.
       </p>
       {bandsOverlap(params) ? (
         <p>
@@ -253,11 +466,8 @@ export default function Playground({ hidden = false }: { hidden?: boolean }) {
       </div>
       <div className="play-actions">
         <Button onClick={() => build()}>Generuj</Button>
-        <Button onClick={() => loop && setLoop(step(loop))} disabled={!loop || loop.done}>
-          Krok
-        </Button>
-        <Button onClick={() => loop && setLoop(run(loop))} disabled={!loop || loop.done}>
-          Do końca
+        <Button onClick={() => setShowLattice((value) => !value)} disabled={!stage}>
+          {showLattice ? "Ukryj kratę" : "Pokaż kratę"}
         </Button>
         <Button
           onClick={() => {
@@ -270,10 +480,15 @@ export default function Playground({ hidden = false }: { hidden?: boolean }) {
         <Button onClick={runBenchmark} disabled={benchmarkRunning}>
           {benchmarkRunning ? `Benchmark: ${benchmarkProgress}/100` : "Benchmark 100 ziaren"}
         </Button>
+        {benchmark ? (
+          <Button onClick={() => setShowBenchmark((value) => !value)}>
+            {showBenchmark ? "Ukryj benchmark" : "Pokaż benchmark"}
+          </Button>
+        ) : null}
       </div>
       {benchmarkRunning ? <p role="status">Przetworzono {benchmarkProgress} ze 100 ziaren.</p> : null}
       {benchmarkError ? <p role="alert">{benchmarkError}</p> : null}
-      {benchmark ? (
+      {benchmark && showBenchmark ? (
         <>
           <p>
             Benchmark dla ziaren 1-100, według ustawień formularza z chwili uruchomienia.
@@ -312,56 +527,31 @@ export default function Playground({ hidden = false }: { hidden?: boolean }) {
           </table>
         </>
       ) : null}
-      {loop ? (
+      {frames[0] ? (
         <>
-          <Verdict state={loop} />
+          <p>Zdania wylosowane na starcie, zanim krok 1 cokolwiek zmieni.</p>
           <div className="play-docs">
-            <Doc title="A teraz" sentences={loop.a} />
-            <Doc title="B jeszcze w kolejce" sentences={loop.b} />
+            <Doc title="A na starcie" sentences={frames[0].a} />
+            <Doc title="B na starcie" sentences={frames[0].b} />
           </div>
-          <table className="grid summary">
-            <thead>
-              <tr>
-                <th>zdanie B</th>
-                <th>atomy</th>
-                <th>decyzja wobec aktualnego A</th>
-                <th>najbliższe</th>
-                <th>podobieństwo</th>
-              </tr>
-            </thead>
-            <tbody>
-              {current.map((item) => (
-                <tr key={item.sentence.id}>
-                  <td>{item.sentence.id}</td>
-                  <td>{showAtoms(item.sentence.atoms)}</td>
-                  <td>{item.label}</td>
-                  <td>{item.target ?? "—"}</td>
-                  <td>{item.sim.toFixed(2)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {loop.log.length > 0 ? (
-            <ol className="play-log">
-              {loop.log.map((turn, index) => (
-                <li key={index}>
-                  Tura {index + 1}. Duplicate usunięte: {turn.removed.join(", ") || "brak"}. Z puli {turn.pending}{" "}
-                  weszło:{" "}
-                  {turn.applied.length === 0
-                    ? "nic"
-                    : turn.applied
-                        .map((item) =>
-                          item.label === "fusion"
-                            ? `${item.sentence} fusion→${item.target} (${showAtoms(item.atoms)})`
-                            : `${item.sentence} new (${showAtoms(item.atoms)})`,
-                        )
-                        .join("; ")}
-                  .
-                </li>
-              ))}
-            </ol>
-          ) : null}
         </>
+      ) : null}
+      {stages.length > 0 ? (
+        <ButtonBar
+          value={String(cursor)}
+          options={stages.map((item, index) => ({
+            id: String(index),
+            label: `Krok ${index + 1} · ${item.kind === "classify" ? "klasyfikacja" : "M"}`,
+          }))}
+          onChange={(id) => setCursor(Number(id))}
+        />
+      ) : null}
+      {finished?.done ? <Verdict state={finished} /> : null}
+      {showLattice && world && stage ? (
+        <Lattice world={world} loop={stage.kind === "classify" ? stage.before : stage.after} />
+      ) : null}
+      {world && stage ? (
+        <StepBody world={world} before={stage.before} after={stage.after} index={cursor + 1} kind={stage.kind} />
       ) : null}
       {sweep ? (
         <table className="grid summary">
@@ -391,9 +581,9 @@ export default function Playground({ hidden = false }: { hidden?: boolean }) {
           </tbody>
         </table>
       ) : null}
-      {world && world.atoms.length <= 12 ? <FactGraph world={world} /> : null}
       {world && world.atoms.length <= 10 ? (
         <table className="grid summary">
+          <caption>Wagi par faktów. Średnia tych wag, po jednej parze na fakt z każdego zdania, jest podobieństwem zdań.</caption>
           <thead>
             <tr>
               <th />

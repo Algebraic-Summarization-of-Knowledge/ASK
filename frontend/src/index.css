@@ -1077,6 +1077,37 @@ svg text {
   fill: #fff;
 }
 
+.play-lattice td:not(:first-child),
+.play-lattice th:not(:first-child) {
+  text-align: center;
+}
+
+.play-lattice tr.play-moved th,
+.play-lattice tr.play-moved td {
+  background: #f3f3f3;
+}
+
+.play-step {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+}
+
+.play-step h3,
+.play-pairs {
+  margin: 0;
+}
+
+.play-pairs {
+  padding-left: 18px;
+}
+
+.play-star {
+  margin: 0 auto;
+  width: min(420px, 100%);
+}
+
 @media (max-width: 800px) {
   .play-fields,
   .play-docs {
