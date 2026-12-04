@@ -16,16 +16,12 @@ export type Params = {
   onMin: number;
   onMax: number;
   infectSim: number;
-  theta: number;
-  deleteCeiling: number;
-  k: number;
-  m: number;
   coverAll: boolean;
 };
 
-export type Label = "duplicate" | "new" | "fusion" | "delete";
+export type Label = "duplicate" | "new" | "fusion" | "reject";
 
-export type Match = { id: string; sim: number; subset: boolean; overlap: boolean };
+export const DECISION_THRESHOLDS = { duplicate: 0.75, fusion: 0.25, add: -0.25 } as const;
 
 export type Decision = {
   sentence: Sentence;
@@ -44,10 +40,9 @@ export type Applied = {
 };
 
 export type Iteration = {
+  selected: Decision;
   removed: string[];
-  deleted: string[];
   applied: Applied[];
-  pending: number;
 };
 
 export type World = {
@@ -67,7 +62,7 @@ export type LoopState = {
   done: boolean;
   log: Iteration[];
   comparisons: number;
-  rng: () => number;
+  stopReason: "empty-b" | "empty-a" | "reject" | null;
 };
 
 export type Assessment = {
@@ -83,7 +78,6 @@ export type Assessment = {
 };
 
 export type BenchmarkRow = {
-  m: number;
   runs: number;
   meanComparisons: number;
   meanIterations: number;
@@ -104,17 +98,9 @@ export const DEFAULTS: Params = {
   pInfect: 0.25,
   onMin: 0.35,
   onMax: 0.9,
-  infectSim: 0.08,
-  theta: 0.5,
-  deleteCeiling: 0.2,
-  k: 0,
-  m: 0.1,
+  infectSim: -0.5,
   coverAll: true,
 };
-
-export function bandsOverlap(params: Params): boolean {
-  return params.infectSim >= params.deleteCeiling || params.deleteCeiling > params.onMin;
-}
 
 function mulberry32(seed: number): () => number {
   let state = seed >>> 0;
@@ -133,8 +119,8 @@ function clamp(value: number, low: number, high: number): number {
 function sanitize(params: Params): Params {
   const facts = Math.max(1, Math.round(params.facts));
   const sentenceMax = Math.max(1, Math.round(params.sentenceMax));
-  const onMin = clamp(params.onMin, 0, 1);
-  const onMax = clamp(Math.max(params.onMax, onMin), 0, 1);
+  const onMin = clamp(params.onMin, -1, 1);
+  const onMax = clamp(Math.max(params.onMax, onMin), -1, 1);
   return {
     ...params,
     seed: Math.round(params.seed) || 1,
@@ -147,11 +133,7 @@ function sanitize(params: Params): Params {
     pInfect: clamp(params.pInfect, 0, 1),
     onMin,
     onMax,
-    infectSim: clamp(params.infectSim, 0, 1),
-    theta: clamp(params.theta, 0, 1),
-    deleteCeiling: clamp(params.deleteCeiling, 0, 1),
-    k: Math.max(0, Math.round(params.k)),
-    m: clamp(params.m, 0.01, 1),
+    infectSim: clamp(params.infectSim, -1, 1),
   };
 }
 
@@ -170,18 +152,13 @@ function subset(left: string[], right: string[]): boolean {
   return left.every((atom) => have.has(atom));
 }
 
-function overlaps(left: string[], right: string[]): boolean {
-  const have = new Set(right);
-  return left.some((atom) => have.has(atom));
-}
-
 function similarity(matrix: number[][], index: Map<string, number>, left: string[], right: string[]): number {
   if (left.length === 0 || right.length === 0) return 0;
   let total = 0;
   for (const a of left) {
     for (const b of right) total += matrix[index.get(a)!][index.get(b)!];
   }
-  return total / (left.length * right.length);
+  return clamp(total / (left.length * right.length), -1, 1);
 }
 
 function indexOf(atoms: Atom[]): Map<string, number> {
@@ -207,90 +184,48 @@ export function similarityDetail(
   return { sim: sentenceSimilarity(world, left, right), pairs };
 }
 
-function matchesOf(world: World, sentence: Sentence, doc: Sentence[]): Match[] {
-  const index = indexOf(world.atoms);
-  const ranked = doc
-    .map((other) => ({
-      id: other.id,
-      sim: similarity(world.matrix, index, sentence.atoms, other.atoms),
-      subset: subset(sentence.atoms, other.atoms),
-      overlap: overlaps(sentence.atoms, other.atoms),
-    }))
-    .sort((a, b) => b.sim - a.sim || a.id.localeCompare(b.id));
-  const k = world.params.k > 0 ? world.params.k : ranked.length;
-  return ranked.slice(0, k);
+export function decisionFromSimilarity(sim: number): Label {
+  if (!Number.isFinite(sim) || sim < -1 || sim > 1) {
+    throw new RangeError("Similarity must be a finite number between -1 and 1.");
+  }
+  if (sim >= DECISION_THRESHOLDS.duplicate) return "duplicate";
+  if (sim >= DECISION_THRESHOLDS.fusion) return "fusion";
+  if (sim >= DECISION_THRESHOLDS.add) return "new";
+  return "reject";
 }
 
-function factsOf(id: string, doc: Sentence[]): string {
-  return showAtoms(doc.find((sentence) => sentence.id === id)?.atoms ?? []);
-}
-
-export function decide(world: World, sentence: Sentence, doc: Sentence[]): Decision {
-  const matches = matchesOf(world, sentence, doc);
-  const best = matches[0];
-  const own = showAtoms(sentence.atoms);
-  if (!best) {
-    const infect = sentence.atoms.every((atom) => atom.startsWith("x"));
-    return infect
-      ? { sentence, label: "delete", sim: 0, target: null, action: "Zostaje poza dokumentem", because: "Nie ma jeszcze żadnego zdania w A, a to jest fakt spoza kraty." }
-      : { sentence, label: "new", sim: 0, target: null, action: "Dodać jako nowe zdanie", because: "A jest puste, więc te fakty nie mają się do czego dokleić." };
-  }
-  const held = matches.find((match) => match.subset);
-  if (held) {
-    const same = factsOf(held.id, doc) === own;
-    return {
-      sentence,
-      label: "duplicate",
-      sim: best.sim,
-      target: best.id,
-      action: "Już jest w A",
-      because: same
-        ? `To samo zestawienie faktów co ${held.id}.`
-        : `Wszystkie te fakty są już w ${held.id} (${factsOf(held.id, doc)}).`,
-    };
-  }
-  if (best.sim < world.params.deleteCeiling) {
-    return {
-      sentence,
-      label: "delete",
-      sim: best.sim,
-      target: best.id,
-      action: "Zostaje poza dokumentem",
-      because: `Najbliższe zdanie to ${best.id}, a podobieństwo ${best.sim.toFixed(2)} jest poniżej progu ${world.params.deleteCeiling.toFixed(2)}.`,
-    };
-  }
-  if (best.overlap) {
-    return {
-      sentence,
-      label: "fusion",
-      sim: best.sim,
-      target: best.id,
-      action: `Dokleić do ${best.id}`,
-      because: `Część faktów jest już w ${best.id} (${factsOf(best.id, doc)}). Reszta dojdzie do tego zdania.`,
-    };
-  }
-  if (best.sim >= world.params.theta) {
-    return {
-      sentence,
-      label: "new",
-      sim: best.sim,
-      target: best.id,
-      action: "Dodać jako nowe zdanie",
-      because: `Nie dzieli faktów z żadnym zdaniem A. Najbliższe jest ${best.id}, podobieństwo ${best.sim.toFixed(2)} jest od progu ${world.params.theta.toFixed(2)} w górę.`,
-    };
-  }
+function decidePair(sentence: Sentence, target: Sentence, sim: number): Decision {
+  const label = decisionFromSimilarity(sim);
+  const rules = {
+    duplicate: { action: "Usunąć duplikat z B", range: `R(a,b) ≥ ${DECISION_THRESHOLDS.duplicate}` },
+    fusion: { action: "Scalić parę w A i usunąć wykorzystany fakt z B", range: `${DECISION_THRESHOLDS.fusion} ≤ R(a,b) < ${DECISION_THRESHOLDS.duplicate}` },
+    new: { action: "Dodać fakt do A i usunąć go z B", range: `${DECISION_THRESHOLDS.add} ≤ R(a,b) < ${DECISION_THRESHOLDS.fusion}` },
+    reject: { action: "Zatrzymać pętlę i pozostawić B bez zmian", range: `R(a,b) < ${DECISION_THRESHOLDS.add}` },
+  };
   return {
     sentence,
-    label: "fusion",
-    sim: best.sim,
-    target: best.id,
-    action: `Skleić z ${best.id}`,
-    because: `Nie dzieli faktów z ${best.id} (${factsOf(best.id, doc)}), a podobieństwo ${best.sim.toFixed(2)} jest poniżej progu ${world.params.theta.toFixed(2)}.`,
+    target: target.id,
+    sim,
+    label,
+    action: rules[label].action,
+    because: `Podobieństwo ${sim} spełnia warunek ${rules[label].range}.`,
   };
 }
 
-export function decisions(world: World, docA: Sentence[], docB: Sentence[]): Decision[] {
-  return docB.map((sentence) => decide(world, sentence, docA));
+export function selectPair(world: World, docA: Sentence[], docB: Sentence[]): Decision | null {
+  const index = indexOf(world.atoms);
+  let best: { a: Sentence; b: Sentence; sim: number } | null = null;
+  // Przy remisie wybieramy najmniejsze ID A, a następnie najmniejsze ID B.
+  for (const a of docA) {
+    for (const b of docB) {
+      const sim = similarity(world.matrix, index, a.atoms, b.atoms);
+      if (!best || sim > best.sim || (sim === best.sim &&
+        (a.id < best.a.id || (a.id === best.a.id && b.id < best.b.id)))) {
+        best = { a, b, sim };
+      }
+    }
+  }
+  return best ? decidePair(best.b, best.a, best.sim) : null;
 }
 
 function claim(rng: () => number, facts: string[], low: number, high: number): string[] {
@@ -341,9 +276,9 @@ export function generate(input: Params): World {
   return { params, atoms, matrix, initialA: a, initialB: b };
 }
 
-export function start(world: World, m = world.params.m): LoopState {
+export function start(world: World): LoopState {
   return {
-    world: { ...world, params: { ...world.params, m } },
+    world,
     a: world.initialA.map((sentence) => ({ ...sentence, atoms: [...sentence.atoms] })),
     aBeforeCleanup: null,
     b: world.initialB.map((sentence) => ({ ...sentence, atoms: [...sentence.atoms] })),
@@ -351,7 +286,7 @@ export function start(world: World, m = world.params.m): LoopState {
     comparisons: 0,
     done: false,
     log: [],
-    rng: mulberry32(world.params.seed + 1009),
+    stopReason: null,
   };
 }
 
@@ -378,62 +313,46 @@ function postprocess(doc: Sentence[]): Sentence[] {
   });
 }
 
-export function step(state: LoopState): LoopState {
-  if (state.done) return state;
-
-  const comparisons = state.comparisons + state.b.length * state.a.length;
-
-  const labeled = decisions(state.world, state.a, state.b);
-  const removed = labeled.filter((item) => item.label === "duplicate").map((item) => item.sentence.id);
-  const deleted = labeled.filter((item) => item.label === "delete").map((item) => item.sentence.id);
-  const dropped = new Set([...removed, ...deleted]);
-  const pending = labeled.filter((item) => item.label === "new" || item.label === "fusion");
-  if (pending.length === 0) {
-    const cleaned = postprocess(state.a);
-    return {
-      ...state,
-      a: cleaned,
-      aBeforeCleanup: state.a,
-      b: state.b.filter((sentence) => !dropped.has(sentence.id)),
-      done: true,
-      iteration: state.iteration + 1,
-      comparisons,
-      log: [...state.log, { removed, deleted, applied: [], pending: 0 }],
-    };
-  }
-  const count = Math.max(1, Math.round(state.world.params.m * pending.length));
-  const picked = pick(state.rng, pending, count);
-  const pickedIds = new Set(picked.map((item) => item.sentence.id));
-  const a = state.a.map((sentence) => ({ ...sentence, atoms: [...sentence.atoms] }));
-  const applied: Applied[] = [];
-  for (const item of picked) {
-    if (item.label === "new" || item.target === null) {
-      a.push({ id: item.sentence.id, atoms: [...item.sentence.atoms] });
-      applied.push({ label: "new", sentence: item.sentence.id, atoms: [...item.sentence.atoms], target: null });
-      continue;
-    }
-    const target = a.find((sentence) => sentence.id === item.target);
-    if (!target) {
-      a.push({ id: item.sentence.id, atoms: [...item.sentence.atoms] });
-      applied.push({ label: "new", sentence: item.sentence.id, atoms: [...item.sentence.atoms], target: null });
-      continue;
-    }
-    target.atoms = union(target.atoms, item.sentence.atoms);
-    applied.push({
-      label: "fusion",
-      sentence: item.sentence.id,
-      atoms: [...item.sentence.atoms],
-      target: target.id,
-    });
-  }
+function finish(state: LoopState, stopReason: NonNullable<LoopState["stopReason"]>): LoopState {
   return {
     ...state,
-    comparisons,
-    a,
-    b: state.b.filter((sentence) => !dropped.has(sentence.id) && !pickedIds.has(sentence.id)),
-    iteration: state.iteration + 1,
-    log: [...state.log, { removed, deleted, applied, pending: pending.length }],
+    aBeforeCleanup: state.a,
+    a: postprocess(state.a),
+    done: true,
+    stopReason,
   };
+}
+
+export function step(state: LoopState): LoopState {
+  if (state.done) return state;
+  if (state.b.length === 0) return finish(state, "empty-b");
+  if (state.a.length === 0) return finish(state, "empty-a");
+
+  const selected = selectPair(state.world, state.a, state.b)!;
+  const a = state.a.map((sentence) => ({ ...sentence, atoms: [...sentence.atoms] }));
+  const applied: Applied[] = [];
+  if (selected.label === "new") {
+    a.push({ id: selected.sentence.id, atoms: [...selected.sentence.atoms] });
+    applied.push({ label: "new", sentence: selected.sentence.id, atoms: [...selected.sentence.atoms], target: null });
+  } else if (selected.label === "fusion") {
+    const target = a.find((sentence) => sentence.id === selected.target)!;
+    target.atoms = union(target.atoms, selected.sentence.atoms);
+    applied.push({ label: "fusion", sentence: selected.sentence.id, atoms: [...selected.sentence.atoms], target: target.id });
+  }
+  const next: LoopState = {
+    ...state,
+    a,
+    b: selected.label === "reject" ? state.b : state.b.filter((sentence) => sentence.id !== selected.sentence.id),
+    comparisons: state.comparisons + state.a.length * state.b.length,
+    iteration: state.iteration + 1,
+    log: [...state.log, {
+      selected,
+      removed: selected.label === "duplicate" ? [selected.sentence.id] : [],
+      applied,
+    }],
+  };
+  if (selected.label === "reject") return finish(next, "reject");
+  return next.b.length === 0 ? finish(next, "empty-b") : next;
 }
 
 export function run(state: LoopState): LoopState {
@@ -472,52 +391,37 @@ export function assess(state: LoopState, stage: "beforeCleanup" | "afterCleanup"
     infectIn,
     redundant,
     leftover,
-    success: state.done && missing.length === 0 && infectIn.length === 0 && redundant.length === 0,
+    success: state.done && (state.stopReason === "empty-b" || state.stopReason === "reject") &&
+      missing.length === 0 && infectIn.length === 0 && redundant.length === 0,
     iterations: state.log.length,
     comparisons: state.comparisons,
   };
 }
 
-export function sweepM(world: World, fractions: number[]): { m: number; assessment: Assessment }[] {
-  return fractions.map((m) => {
-    const finished = run(start(world, m));
-    return { m, assessment: assess(finished) };
-  });
-}
-
-export async function benchmarkM(
+export async function benchmark(
   params: Params,
-  fractions: number[],
   onProgress?: (completed: number) => void,
-): Promise<BenchmarkRow[]> {
+): Promise<BenchmarkRow> {
   const snapshot = { ...params };
-  const totals = fractions.map((m) => ({
-    m, comparisons: 0, iterations: 0, successes: 0,
+  const total = {
+    comparisons: 0, iterations: 0, successes: 0,
     successesBeforeCleanup: 0, redundantBeforeCleanup: 0, redundantAfterCleanup: 0,
-  }));
+  };
   const runs = 100;
-
   for (let seed = 1; seed <= runs; seed += 1) {
-    // Każde M dostaje ten sam świat i zaczyna od jego stanu początkowego.
-    const world = generate({ ...snapshot, seed });
-    for (const total of totals) {
-      const finished = run(start(world, total.m));
-      const before = assess(finished, "beforeCleanup");
-      const result = assess(finished);
-      total.comparisons += result.comparisons;
-      total.iterations += result.iterations;
-      total.successes += Number(result.success);
-      total.successesBeforeCleanup += Number(before.success);
-      total.redundantBeforeCleanup += before.redundant.length;
-      total.redundantAfterCleanup += result.redundant.length;
-    }
+    const finished = run(start(generate({ ...snapshot, seed })));
+    const before = assess(finished, "beforeCleanup");
+    const result = assess(finished);
+    total.comparisons += result.comparisons;
+    total.iterations += result.iterations;
+    total.successes += Number(result.success);
+    total.successesBeforeCleanup += Number(before.success);
+    total.redundantBeforeCleanup += before.redundant.length;
+    total.redundantAfterCleanup += result.redundant.length;
     onProgress?.(seed);
-    // Pozwól przeglądarce wyświetlić postęp pomiędzy losowaniami.
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
   }
-
-  return totals.map((total) => ({
-    m: total.m,
+  return {
     runs,
     meanComparisons: total.comparisons / runs,
     meanIterations: total.iterations / runs,
@@ -525,7 +429,7 @@ export async function benchmarkM(
     successBeforeCleanupPercent: (total.successesBeforeCleanup / runs) * 100,
     meanRedundantBeforeCleanup: total.redundantBeforeCleanup / runs,
     meanRedundantAfterCleanup: total.redundantAfterCleanup / runs,
-  }));
+  };
 }
 
 export function showAtoms(atoms: string[]): string {

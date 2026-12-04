@@ -3,53 +3,77 @@ import Button from "./components/Button";
 import ButtonBar from "./components/ButtonBar";
 import {
   DEFAULTS,
-  assess,
-  bandsOverlap,
-  benchmarkM,
-  decisions,
+  DECISION_THRESHOLDS,
   generate,
   showAtoms,
   similarityDetail,
   start,
   step,
-  sweepM,
-  type Assessment,
-  type BenchmarkRow,
+  type Label,
   type LoopState,
   type Params,
   type Sentence,
   type World,
 } from "./loop";
 
-const SWEEP = [0.05, 0.1, 0.25, 0.5, 1];
+const LABEL_NAMES: Record<Label, string> = {
+  duplicate: "D - duplicate",
+  fusion: "F - fusion",
+  new: "A - add",
+  reject: "R - reject",
+};
 
-const FIELDS: { key: keyof Params; label: string; step?: number }[] = [
+const STOP_REASONS = {
+  "empty-b": "B jest puste - koniec pętli.",
+  "empty-a": "A jest puste. Brak par do porównania - pętla zatrzymana.",
+  reject: "Decyzja R zatrzymała pętlę. Niewykorzystane fakty pozostają w B.",
+};
+
+const FIELDS: { key: keyof Params; label: string; step?: number; min?: number; max?: number }[] = [
   { key: "seed", label: "Ziarno" },
-  { key: "facts", label: "Fakty w kracie" },
-  { key: "infects", label: "Fakty złośliwe" },
-  { key: "sentencesA", label: "Zdania A" },
-  { key: "sentencesB", label: "Zdania B" },
+  { key: "facts", label: "Liczba właściwych atomów (f)" },
+  { key: "infects", label: "Liczba atomów szumu (x)" },
+  { key: "sentencesA", label: "Liczba zdań w A" },
+  { key: "sentencesB", label: "Liczba zdań w B" },
   { key: "sentenceMin", label: "Atomy w zdaniu, od" },
   { key: "sentenceMax", label: "Atomy w zdaniu, do" },
-  { key: "pInfect", label: "P(zdanie złośliwe w B)", step: 0.05 },
-  { key: "onMin", label: "Podobieństwo faktów, od", step: 0.01 },
-  { key: "onMax", label: "Podobieństwo faktów, do", step: 0.01 },
-  { key: "infectSim", label: "Sztywne podobieństwo złośliwych", step: 0.01 },
-  { key: "deleteCeiling", label: "Próg delete", step: 0.01 },
-  { key: "theta", label: "Próg new / fusion", step: 0.01 },
-  { key: "k", label: "k dopasowań (0 = wszystkie)" },
-  { key: "m", label: "M, udział new i fusion na turę", step: 0.05 },
+  { key: "pInfect", label: "Prawdopodobieństwo szumu w B (0,25 = 25% szans, że losowane zdanie B będzie szumem)", step: 0.05 },
+  { key: "onMin", label: "Podobieństwo faktów, od (dolna granica losowanych podobieństw między różnymi atomami f)", step: 0.01, min: -1, max: 1 },
+  { key: "onMax", label: "Podobieństwo faktów, do (górna granica losowanych podobieństw między różnymi atomami f; atom do siebie ma 1)", step: 0.01, min: -1, max: 1 },
+  { key: "infectSim", label: "Podobieństwo atomów szumu (wartość dla par z atomem x; poniżej -0,25 prowadzi do R, atom do siebie ma 1)", step: 0.01, min: -1, max: 1 },
+];
+
+const FIELD_GROUPS: { title: string; description: string; keys: (keyof Params)[] }[] = [
+  {
+    title: "Dokumenty i informacje",
+    description: "A uzupełniamy informacjami z B. To samo ziarno odtwarza ten sam przykład.",
+    keys: ["seed", "facts", "sentencesA", "sentencesB", "sentenceMin", "sentenceMax"],
+  },
+  {
+    title: "Szum w B",
+    description: "Atomy x to informacje, które nie powinny trafić do A. Prawdopodobieństwo podaj od 0 do 1.",
+    keys: ["infects", "pInfect", "infectSim"],
+  },
+  {
+    title: "Podobieństwa właściwych atomów",
+    description: "Zakres losowanych wartości od -1 do 1. Progi decyzji są stałe i opisane powyżej.",
+    keys: ["onMin", "onMax"],
+  },
 ];
 
 function Field({
   label,
   value,
   step = 1,
+  min,
+  max,
   onChange,
 }: {
   label: string;
   value: number;
   step?: number;
+  min?: number;
+  max?: number;
   onChange: (value: number) => void;
 }) {
   return (
@@ -58,31 +82,13 @@ function Field({
       <input
         type="number"
         step={step}
+        min={min}
+        max={max}
         value={Number.isFinite(value) ? value : 0}
         onChange={(event) => onChange(event.target.value === "" ? 0 : Number(event.target.value))}
       />
     </label>
   );
-}
-
-function Verdict({ state }: { state: LoopState }) {
-  const result = assess(state);
-  if (!state.done) {
-    return <p>Pętla jest w toku, tura {state.iteration}. Sukces liczy się po dojściu do końca.</p>;
-  }
-  return (
-    <p>
-      <strong>{result.success ? "Sukces." : "Nie domknięte."}</strong> Pokryte fakty: {result.covered.join(", ") || "brak"}.
-      Brakuje: {result.missing.join(", ") || "nic"}. Złośliwe w wyniku: {result.infectIn.join(", ") || "brak"}.
-      Redundantne zdania: {result.redundant.join(", ") || "brak"}. Zostało w B: {result.leftover.join(", ") || "nic"}.
-      Tury: {result.iterations}.
-    </p>
-  );
-}
-
-function contains(inner: string[], outer: string[]): boolean {
-  const have = new Set(outer);
-  return inner.every((atom) => have.has(atom));
 }
 
 function SentenceStar({
@@ -145,162 +151,76 @@ function trace(world: World): LoopState[] {
   return frames;
 }
 
-type Stage = { kind: "classify" | "apply"; before: LoopState; after: LoopState };
+type Stage = { before: LoopState; after: LoopState };
 
 function stagesOf(frames: LoopState[]): Stage[] {
-  const stages: Stage[] = [];
-  for (let i = 1; i < frames.length; i += 1) {
-    const before = frames[i - 1];
-    const after = frames[i];
-    const turn = after.log[after.log.length - 1];
-    stages.push({ kind: "classify", before, after });
-    if (turn.pending > 0 || turn.applied.length > 0) stages.push({ kind: "apply", before, after });
-  }
-  return stages;
+  return frames.slice(1).map((after, index) => ({ before: frames[index], after }));
 }
 
-function classLine(item: { sentence: { id: string; atoms: string[] }; label: string; target: string | null }): string {
-  const atoms = showAtoms(item.sentence.atoms);
-  if (item.label === "fusion") return `${item.sentence.id} ${atoms} — fusion z ${item.target}`;
-  if (item.label === "new") return `${item.sentence.id} ${atoms} — new, nowe zdanie na końcu A`;
-  if (item.label === "delete") return `${item.sentence.id} ${atoms} — delete`;
-  return `${item.sentence.id} ${atoms} — duplicate`;
-}
-
-function StepBody({
-  world,
-  before,
-  after,
-  index,
-  kind,
-}: {
+function StepBody({ world, before, after, index }: {
   world: World;
   before: LoopState;
   after: LoopState;
   index: number;
-  kind: "classify" | "apply";
 }) {
-  const turn = after.log[after.log.length - 1];
-  const compared = before.b.length * before.a.length;
-  const removed = turn.removed.length > 0 ? turn.removed.join(", ") : "żadne";
-  const deleted = turn.deleted.length > 0 ? turn.deleted.join(", ") : "żadne";
-  const entered =
-    turn.applied.length === 0
-      ? "Z puli nic nie weszło."
-      : `Weszło ${turn.applied.length} z ${turn.pending}: ${turn.applied
-          .map((item) =>
-            item.label === "fusion"
-              ? `${item.sentence} fusion, fakty łączą się z ${item.target}`
-              : `${item.sentence} new, dokłada się na końcu A`,
-          )
-          .join("; ")}.`;
-  const items = decisions(world, before.a, before.b);
-  const pool = items.filter((item) => item.label === "new" || item.label === "fusion");
-  const appliedIds = new Set(turn.applied.map((item) => item.sentence));
+  const selected = after.log.length > before.log.length ? after.log[after.log.length - 1].selected : null;
   const dropped = (after.aBeforeCleanup ?? []).filter((sentence) => !after.a.some((kept) => kept.id === sentence.id));
-
   return (
     <article className="play-step">
-      <h3>
-        Krok {index}. {kind === "classify" ? "Klasyfikacja." : "Losowe M."}
-      </h3>
-      {kind === "classify" ? (
-        <p>
-          Wagi zdań są policzone ({compared} porównań), A jeszcze się nie zmienia. Fusion:{" "}
-          {pool.filter((item) => item.label === "fusion").map((item) => item.sentence.id).join(", ") || "żadne"}. New:{" "}
-          {pool.filter((item) => item.label === "new").map((item) => item.sentence.id).join(", ") || "żadne"}. Delete:{" "}
-          {deleted}. Duplicate: {removed}.
-          {pool.length === 0
-            ? " Pula fusion i new jest pusta, więc kolejnego M nie ma i pętla się kończy."
-            : " Następny krok losuje M% tylko z fusion i new. Kolejne M jest dopiero po następnej klasyfikacji."}
-        </p>
-      ) : (
-        <p>
-          Pula fusion i new: {turn.pending}. M = {before.world.params.m}, czyli{" "}
-          {before.world.params.m} × {turn.pending} = {(before.world.params.m * turn.pending).toFixed(2)}, po zaokrągleniu{" "}
-          {Math.round(before.world.params.m * turn.pending)}
-          {Math.round(before.world.params.m * turn.pending) < 1 ? ". Z niepustej puli wchodzi co najmniej 1" : ""}. {entered}{" "}
-          Delete wypadają z kolejki: {deleted}. Duplicate wypadają: {removed}.
-          {pool.filter((item) => !appliedIds.has(item.sentence.id)).length === 0
-            ? " Na kolejne M nic nie zostaje."
-            : ` Na kolejne M, dopiero po nowej klasyfikacji, zostaje: ${pool
-                .filter((item) => !appliedIds.has(item.sentence.id))
-                .map((item) => item.sentence.id)
-                .join(", ")}.`}
-        </p>
-      )}
-      <ul className="play-pairs">
-        {items.length === 0 ? (
-          <li>Kolejka B jest pusta.</li>
-        ) : (
-          items.map((item) => <li key={item.sentence.id}>{classLine(item)}</li>)
-        )}
-      </ul>
-      {after.done ? (
-        <p>
-          {dropped.length > 0
-            ? `Sprzątanie na końcu usuwa zdania, które są podzbiorem innego zdania: ${dropped.map((sentence) => sentence.id).join(", ")}.`
-            : "Sprzątanie na końcu nie usuwa żadnego zdania."}
-        </p>
+      <h3>Krok {index}. Wybór pary i jedna operacja.</h3>
+      <p>
+        Porównania A × B: {before.a.length * before.b.length}.
+      </p>
+      {selected ? (
+        <>
+          <p>
+            <strong>Wybrana para: {selected.target} × {selected.sentence.id}</strong>, R = {selected.sim.toFixed(3)}.
+            Decyzja: <strong>{LABEL_NAMES[selected.label]}</strong>. {selected.because}
+          </p>
+          <p>
+            {selected.label === "duplicate" ? "Usuwamy wyłącznie wybrany duplikat z B."
+              : selected.label === "reject" ? "Kończymy przetwarzanie B, pozostawiając jego zawartość bez zmian."
+              : selected.label === "fusion" ? "Scalamy wybraną parę w A i usuwamy wykorzystane zdanie z B."
+              : "Dodajemy wybrane zdanie na końcu A i usuwamy je z B."}
+            {after.stopReason ? ` ${STOP_REASONS[after.stopReason]}` : " Następny krok obliczy podobieństwa dla aktualnego A i B."}
+          </p>
+        </>
+      ) : <p>{after.stopReason ? STOP_REASONS[after.stopReason] : "Brak wybranej pary."}</p>}
+      {before.a.length > 0 && before.b.length > 0 ? (
+        <table className="grid summary play-similarity">
+          <caption>Podobieństwa wszystkich par przed operacją. Zaznaczona para ma globalne maksimum.</caption>
+          <thead><tr><th>B / A</th>{before.a.map(a => <th key={a.id}>{a.id}</th>)}</tr></thead>
+          <tbody>{before.b.map(b => (
+            <tr key={b.id}>
+              <th>{b.id} ({showAtoms(b.atoms)})</th>
+              {before.a.map(a => (
+                <td key={a.id} className={selected?.target === a.id && selected.sentence.id === b.id ? "chosen" : undefined}>
+                  {similarityDetail(world, a.atoms, b.atoms).sim.toFixed(3)}
+                  {selected?.target === a.id && selected.sentence.id === b.id ? " ← wybrana" : ""}
+                </td>
+              ))}
+            </tr>
+          ))}</tbody>
+        </table>
       ) : null}
-      {kind === "apply" ? null : (
-        <p>
-          Podobieństwo dwóch zdań jest średnią wag fakt–fakt. Zdanie z 1 faktem i zdanie z 3 faktami dają 3 pary. Każda para
-          bierze wagę z macierzy na dole strony. Średnia tych wag jest liczbą na krawędzi grafu. Grubsza krawędź prowadzi do
-          zdania A o najwyższej średniej.
-        </p>
-      )}
-      {kind === "apply" ? null : (
-        <p>Graf pod każdym zdaniem B jest jak graf okien w DiverseSumm: środek to to zdanie, liście to zdania A.</p>
-      )}
-      {kind === "apply"
-        ? null
-        : items.map((item) => (
-        <section key={item.sentence.id} className="play-step">
-          <h3>
-            {item.sentence.id} {showAtoms(item.sentence.atoms)} — {item.label}
-          </h3>
-          <p>{item.because}</p>
-          {before.a.length === 0 ? (
-            <p>W A nie ma zdań, więc nie ma par do uśrednienia.</p>
-          ) : (
-            <ul className="play-pairs">
-              {before.a.map((other) => {
-                const detail = similarityDetail(world, item.sentence.atoms, other.atoms);
-                const nearest = other.id === item.target;
-                const held = contains(item.sentence.atoms, other.atoms);
-                return (
-                  <li key={other.id}>
-                    {other.id} ({showAtoms(other.atoms)}):{" "}
-                    {detail.pairs.map((pair) => `${pair.left}–${pair.right} ${pair.value.toFixed(2)}`).join(", ")}. Par{" "}
-                    {detail.pairs.length}, średnia {detail.sim.toFixed(2)}.
-                    {nearest ? " Najbliższe." : ""}
-                    {held ? " Zawiera wszystkie fakty tego zdania." : ""}
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-          <SentenceStar
-            center={item.sentence}
-            leaves={before.a.map((other) => ({
-              sentence: other,
-              sim: similarityDetail(world, item.sentence.atoms, other.atoms).sim,
-              best: other.id === item.target,
-            }))}
-          />
-        </section>
-      ))}
+      {selected ? (
+        <SentenceStar center={selected.sentence} leaves={before.a.map(a => ({
+          sentence: a,
+          sim: similarityDetail(world, a.atoms, selected.sentence.atoms).sim,
+          best: a.id === selected.target,
+        }))} />
+      ) : null}
       <div className="play-docs">
-        <Doc
-          title={kind === "classify" ? "A w tej klasyfikacji" : "A po tym M"}
-          sentences={kind === "classify" ? before.a : after.a}
-        />
-        <Doc
-          title={kind === "classify" ? "B w tej klasyfikacji" : "B po tym M"}
-          sentences={kind === "classify" ? before.b : after.b}
-        />
+        <Doc title="A przed operacją" sentences={before.a} />
+        <Doc title="B przed operacją" sentences={before.b} />
+        <Doc title="A po operacji" sentences={after.a} />
+        <Doc title="B po operacji" sentences={after.b} />
       </div>
+      {after.done ? <p>
+        {dropped.length > 0
+          ? `Końcowe sprzątanie usuwa zdania zawarte w innych zdaniach: ${dropped.map(s => s.id).join(", ")}.`
+          : "Końcowe sprzątanie nie usuwa żadnego zdania."}
+      </p> : null}
     </article>
   );
 }
@@ -343,7 +263,7 @@ function Lattice({ world, loop }: { world: World; loop: LoopState }) {
           ? "Stan początkowy. Następny wykonuje pierwszy krok."
           : `Po kroku ${loop.iteration}${loop.done ? ", pętla skończona" : ""}. ${
               turn
-                ? `Z kolejki wypadło: ${[...turn.removed, ...turn.deleted].join(", ") || "nic"}. Weszło: ${
+                ? `Z kolejki wypadło: ${turn.removed.join(", ") || "nic"}. Weszło: ${
                     turn.applied.map((item) => item.sentence).join(", ") || "nic"
                   }.`
                 : ""
@@ -390,13 +310,6 @@ export default function Playground({ hidden = false }: { hidden?: boolean }) {
   const [frames, setFrames] = useState<LoopState[]>([]);
   const [cursor, setCursor] = useState(0);
   const [showLattice, setShowLattice] = useState(false);
-  const [sweep, setSweep] = useState<{ m: number; assessment: Assessment }[] | null>(null);
-  const [benchmark, setBenchmark] = useState<BenchmarkRow[] | null>(null);
-  const [showBenchmark, setShowBenchmark] = useState(true);
-  const [benchmarkRunning, setBenchmarkRunning] = useState(false);
-  const [benchmarkProgress, setBenchmarkProgress] = useState(0);
-  const [benchmarkError, setBenchmarkError] = useState<string | null>(null);
-
   function set<K extends keyof Params>(key: K, value: Params[K]) {
     setParams((current) => ({ ...current, [key]: value }));
   }
@@ -408,23 +321,7 @@ export default function Playground({ hidden = false }: { hidden?: boolean }) {
     setFrames(frames);
     setCursor(0);
     setShowLattice(false);
-    setSweep(null);
     return generated;
-  }
-
-  async function runBenchmark() {
-    setBenchmarkRunning(true);
-    setBenchmark(null);
-    setShowBenchmark(true);
-    setBenchmarkError(null);
-    setBenchmarkProgress(0);
-    try {
-      setBenchmark(await benchmarkM(params, SWEEP, setBenchmarkProgress));
-    } catch (error) {
-      setBenchmarkError(error instanceof Error ? error.message : "Nie udało się wykonać benchmarku.");
-    } finally {
-      setBenchmarkRunning(false);
-    }
   }
 
   const stages = stagesOf(frames);
@@ -433,155 +330,161 @@ export default function Playground({ hidden = false }: { hidden?: boolean }) {
 
   return (
     <section className="panel wide playground" hidden={hidden}>
-      <p>
-        Dokumenty A i B są podzbiorami kraty faktów. Macierz podobieństwa faktów jest wylosowana raz i dalej się nie zmienia.
-        Klasyfikacja i losowanie M są osobnymi krokami. Najpierw widać, które zdanie jest new, które fusion, które delete, a które duplicate. Potem losowe M bierze część fusion i new. Kolejne M jest dopiero po nowej klasyfikacji.
-        W turze każde zdanie B dostaje podobieństwo do każdego zdania A. To średnia wag wszystkich par faktów, po jednym z każdego zdania.
-        Sukces to pełne pokrycie faktów właściwych, zero złośliwych i brak redundantnych zdań.
-      </p>
-      {bandsOverlap(params) ? (
+      <header className="play-heading">
+        <h2>Playground symboliczny</h2>
+        <p>Ustaw dane, wygeneruj przykład i prześledź, jak informacje przechodzą z B do A.</p>
+      </header>
+      <details className="play-help">
+        <summary>Wyjaśnienie procesu i decyzji D / F / A / R</summary>
+        <div className="play-help-body">
+          <h3>Co się dzieje po kliknięciu "Generuj"?</h3>
+      <ol className="play-process">
+        <li>
+          <strong>Tworzymy dane symboliczne.</strong> Losujemy dokument A, który będziemy uzupełniać, oraz dokument B
+          z informacjami do rozpatrzenia. Zdania zawierają atomy: f1, f2... to właściwe informacje, a x1, x2... to szum,
+          który nie powinien trafić do A. To samo ziarno i ustawienia dają te same dane.
+        </li>
+        <li>
+          <strong>Losujemy macierz podobieństw atomów.</strong> Jej wartości mieszczą się w zakresie od −1 do 1
+          i nie zmieniają się podczas przebiegu.
+        </li>
+        <li>
+          <strong>Porównujemy wszystkie pary zdań A × B.</strong> Podobieństwo R(a,b) liczymy jako średnią
+          z macierzy dla wszystkich par atomów, po jednym z każdego zdania. Tak obecnie działa model symboliczny.
+        </li>
+        <li>
+          <strong>Wybieramy jedną parę o największym podobieństwie.</strong>
+        </li>
+        <li>
+          <strong>Wykonujemy jedną decyzję według tabeli poniżej.</strong> D usuwa wybrany element z B.
+          F łączy atomy wybranej pary w zdaniu A i usuwa wykorzystany element z B.
+          A dopisuje wybrane zdanie do dokumentu A i usuwa je z B.
+          R zatrzymuje całą pętlę, pozostawiając zawartość B bez zmian.
+        </li>
+        <li>
+          <strong>Ponawiamy porównania dla aktualnych A i B.</strong> Powtarzamy kroki 3-5 do opróżnienia B
+          albo decyzji R. Przy pustym A zatrzymujemy się, bo nie ma par do porównania.
+        </li>
+        <li>
+          <strong>Sprzątamy dokument A.</strong> Usuwamy zdania, których wszystkie atomy zawiera inne zdanie.
+          Z identycznych zdań zachowujemy pierwsze.
+        </li>
+        <li>
+          <strong>Oceniamy wynik.</strong> Sukces oznacza zachowanie wszystkich właściwych informacji
+          z początkowych A i B, brak szumu w A i brak redundantnych zdań.
+          Szum pozostawiony w B po decyzji R nie oznacza porażki.
+        </li>
+        <li>
+          <strong>Przeglądasz obliczoną historię.</strong> Przyciski "Krok 1", "Krok 2"... pokazują podobieństwa,
+          wybraną parę, decyzję oraz stan A i B przed operacją i po niej. "Generuj" oblicza cały przebieg od razu.
+        </li>
+      </ol>
+      <table className="grid summary">
+        <caption>Funkcja decyzyjna według przedziałów z kartki</caption>
+        <thead><tr><th>Podobieństwo R(a,b)</th><th>Decyzja</th></tr></thead>
+        <tbody>
+          <tr><td>[{DECISION_THRESHOLDS.duplicate}; 1]</td><td>D - duplicate</td></tr>
+          <tr><td>[{DECISION_THRESHOLDS.fusion}; {DECISION_THRESHOLDS.duplicate})</td><td>F - fusion</td></tr>
+          <tr><td>[{DECISION_THRESHOLDS.add}; {DECISION_THRESHOLDS.fusion})</td><td>A - add</td></tr>
+          <tr><td>[−1; {DECISION_THRESHOLDS.add})</td><td>R - reject, zatrzymanie pętli</td></tr>
+        </tbody>
+      </table>
+        </div>
+      </details>
+      <section className="play-card" aria-labelledby="play-settings-title">
+        <header className="play-heading">
+          <h2 id="play-settings-title">1. Ustawienia generowania</h2>
+          <p>Zmiany pól zostaną zastosowane po ponownym kliknięciu "Generuj".</p>
+        </header>
+      {params.infectSim >= DECISION_THRESHOLDS.add || params.onMin < DECISION_THRESHOLDS.add ? (
         <p>
-          Pasma nachodzą na siebie. Fakty właściwe mogą zejść do progu delete albo złośliwe mogą go przekroczyć, więc próg
-          przestaje oddzielać infekcję od reszty.
+          Wybrane ustawienia mogą prowadzić do przyjęcia szumu lub odrzucenia właściwych faktów.
         </p>
       ) : null}
-      <div className="play-fields">
-        {FIELDS.map((field) => (
-          <Field
-            key={field.key}
-            label={field.label}
-            step={field.step}
-            value={params[field.key] as number}
-            onChange={(value) => set(field.key, value as Params[typeof field.key])}
-          />
-        ))}
+      {FIELD_GROUPS.map(group => (
+        <fieldset className="play-fieldset" key={group.title}>
+          <legend>{group.title}</legend>
+          <p>{group.description}</p>
+          <div className="play-fields">
+            {group.keys.map(key => {
+              const field = FIELDS.find(field => field.key === key)!;
+              return <Field
+                key={key}
+                label={field.label}
+                step={field.step}
+                min={field.min}
+                max={field.max}
+                value={params[key] as number}
+                onChange={(value) => set(key, value as Params[typeof key])}
+              />;
+            })}
+          </div>
+        </fieldset>
+      ))}
         <label className="play-field play-check">
-          <span>A i B pokrywają wszystkie fakty</span>
+          <span>Zapewnij obecność wszystkich właściwych atomów w początkowych A i B</span>
           <input
             type="checkbox"
             checked={params.coverAll}
             onChange={(event) => set("coverAll", event.target.checked)}
           />
         </label>
-      </div>
       <div className="play-actions">
-        <Button onClick={() => build()}>Generuj</Button>
-        <Button onClick={() => setShowLattice((value) => !value)} disabled={!stage}>
-          {showLattice ? "Ukryj kratę" : "Pokaż kratę"}
-        </Button>
-        <Button
-          onClick={() => {
-            const generated = world ?? build();
-            setSweep(sweepM(generated, SWEEP));
-          }}
-        >
-          Porównaj M
-        </Button>
-        <Button onClick={runBenchmark} disabled={benchmarkRunning}>
-          {benchmarkRunning ? `Benchmark: ${benchmarkProgress}/100` : "Benchmark 100 ziaren"}
-        </Button>
-        {benchmark ? (
-          <Button onClick={() => setShowBenchmark((value) => !value)}>
-            {showBenchmark ? "Ukryj benchmark" : "Pokaż benchmark"}
-          </Button>
-        ) : null}
+        <Button className="play-generate" onClick={() => build()}>Generuj</Button>
       </div>
-      {benchmarkRunning ? <p role="status">Przetworzono {benchmarkProgress} ze 100 ziaren.</p> : null}
-      {benchmarkError ? <p role="alert">{benchmarkError}</p> : null}
-      {benchmark && showBenchmark ? (
-        <>
-          <p>
-            Benchmark dla ziaren 1-100, według ustawień formularza z chwili uruchomienia.
-            Pole ziarna i pojedyncza wartość M są zastępowane wartościami benchmarku.
-            Każde M jest sprawdzane na tych samych światach. Oceniamy ten sam przebieg przed i po końcowym sprzątaniu.
-            Redundantne zdanie to takie, którego wszystkie fakty zawiera inne pojedyncze zdanie, identyczne zdania
-            są liczone jako redundantne każde z osobna.
-            Średnia liczba redundantnych zdań to liczba zdań na jedną próbę.
-            Na przykład 2,8 oznacza średnio 2,8 zdania na próbę w 100 próbach.
-            Porównania obejmują obliczenia podobieństwa zdań w pętli.
-          </p>
-          <table className="grid summary">
-            <caption>Benchmark 100 ziaren</caption>
-            <thead>
-              <tr>
-                <th>M</th>
-                <th>próby</th>
-                <th>średnia liczba porównań</th>
-                <th>średnia liczba tur</th>
-                <th>Średnia liczba redundantnych zdań przed sprzątaniem</th>
-                <th>Średnia liczba redundantnych zdań po sprzątaniu</th>
-              </tr>
-            </thead>
-            <tbody>
-              {benchmark.map((row) => (
-                <tr key={row.m}>
-                  <td>{row.m}</td>
-                  <td>{row.runs}</td>
-                  <td>{row.meanComparisons.toLocaleString("pl-PL", { maximumFractionDigits: 2 })}</td>
-                  <td>{row.meanIterations.toLocaleString("pl-PL", { maximumFractionDigits: 2 })}</td>
-                  <td>{row.meanRedundantBeforeCleanup.toLocaleString("pl-PL", { maximumFractionDigits: 2 })}</td>
-                  <td>{row.meanRedundantAfterCleanup.toLocaleString("pl-PL", { maximumFractionDigits: 2 })}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </>
-      ) : null}
+      </section>
+      {world ? (
+      <section className="play-card" aria-labelledby="play-history-title">
+        <header className="play-heading">
+          <h2 id="play-history-title">2. Przebieg krok po kroku</h2>
+          <p>Przykład dla ziarna {world.params.seed}. Wybierz krok, żeby zobaczyć jego operację i zmianę dokumentów.</p>
+        </header>
       {frames[0] ? (
-        <>
-          <p>Zdania wylosowane na starcie, zanim krok 1 cokolwiek zmieni.</p>
+        <details className="play-detail">
+          <summary>Dokumenty A i B przed pierwszym krokiem</summary>
           <div className="play-docs">
             <Doc title="A na starcie" sentences={frames[0].a} />
             <Doc title="B na starcie" sentences={frames[0].b} />
           </div>
-        </>
+        </details>
+      ) : null}
+      {stage ? (
+        <div className="play-actions">
+          <Button onClick={() => setShowLattice((value) => !value)} aria-expanded={showLattice}>
+            {showLattice ? "Ukryj tabelę atomów" : "Pokaż tabelę atomów po tym kroku"}
+          </Button>
+        </div>
       ) : null}
       {stages.length > 0 ? (
         <ButtonBar
           value={String(cursor)}
-          options={stages.map((item, index) => ({
+          options={stages.map((_, index) => ({
             id: String(index),
-            label: `Krok ${index + 1} · ${item.kind === "classify" ? "klasyfikacja" : "M"}`,
+            label: `Krok ${index + 1}`,
           }))}
           onChange={(id) => setCursor(Number(id))}
         />
       ) : null}
-      {finished?.done ? <Verdict state={finished} /> : null}
       {showLattice && world && stage ? (
-        <Lattice world={world} loop={stage.kind === "classify" ? stage.before : stage.after} />
+        <Lattice world={world} loop={stage.after} />
       ) : null}
       {world && stage ? (
-        <StepBody world={world} before={stage.before} after={stage.after} index={cursor + 1} kind={stage.kind} />
+        <StepBody world={world} before={stage.before} after={stage.after} index={cursor + 1} />
       ) : null}
-      {sweep ? (
-        <table className="grid summary">
-          <thead>
-            <tr>
-              <th>M</th>
-              <th>tury</th>
-              <th>porównania zdań</th>
-              <th>brakujące fakty</th>
-              <th>złośliwe w wyniku</th>
-              <th>redundantne zdania</th>
-              <th>wynik</th>
-            </tr>
-          </thead>
-          <tbody>
-            {sweep.map((row) => (
-              <tr key={row.m} className={row.assessment.success ? "chosen" : ""}>
-                <td>{row.m}</td>
-                <td>{row.assessment.iterations}</td>
-                <td>{row.assessment.comparisons}</td>
-                <td>{row.assessment.missing.join(", ") || "0"}</td>
-                <td>{row.assessment.infectIn.join(", ") || "0"}</td>
-                <td>{row.assessment.redundant.length}</td>
-                <td>{row.assessment.success ? "sukces" : "nie"}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      </section>
+      ) : <p className="play-empty">Ustaw parametry i kliknij "Generuj", aby zobaczyć pierwszy przebieg.</p>}
+      {finished?.done ? (
+        <section className="play-card play-result" aria-labelledby="play-result-title">
+          <header className="play-heading">
+            <h2 id="play-result-title">3. Wynik całego przebiegu</h2>
+            <p>To stan po zakończeniu wszystkich {finished.iteration} tur, niezależnie od wybranego wyżej kroku.</p>
+          </header>
+          <Doc title="Końcowy dokument A" sentences={finished.a} />
+        </section>
       ) : null}
       {world && world.atoms.length <= 10 ? (
+        <details className="play-detail play-card">
+          <summary>Macierz podobieństw atomów użyta w tym przebiegu</summary>
         <table className="grid summary">
           <caption>Wagi par faktów. Średnia tych wag, po jednej parze na fakt z każdego zdania, jest podobieństwem zdań.</caption>
           <thead>
@@ -603,6 +506,7 @@ export default function Playground({ hidden = false }: { hidden?: boolean }) {
             ))}
           </tbody>
         </table>
+        </details>
       ) : null}
     </section>
   );
