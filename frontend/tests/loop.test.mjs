@@ -1,34 +1,49 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DEFAULTS, assess, decisionFromSimilarity, generate, run, selectPair, start, step, benchmark } from "../src/loop.ts";
+import { DEFAULTS, assess, decisionFromSimilarity, decisionThresholds, generate, run, selectPair, sentenceSimilarity, start, step, benchmark, evaluate, prototypeOffTopic, prototypeOneFact, algorithmById, trace, activeHeap } from "../src/loop.ts";
 
-const sentence = (id, ...atoms) => ({ id, atoms });
-function world(a, b, matrix, params = {}) {
-  return {
-    params: { ...DEFAULTS, ...params },
-    atoms: matrix.map((_, i) => ({ id: `f${i + 1}`, kind: "fact" })),
-    matrix, initialA: a, initialB: b,
-  };
+const sentence = (id, kind = "fact", carries = [id]) => ({ id, kind, text: id, carries });
+
+function world(a, b, sims) {
+  const sentences = [...a, ...b];
+  const index = new Map(sentences.map((item, position) => [item.id, position]));
+  const matrix = sentences.map(() => sentences.map(() => 0));
+  for (let position = 0; position < sentences.length; position += 1) matrix[position][position] = 1;
+  for (const [key, value] of Object.entries(sims)) {
+    const [left, right] = key.split("|");
+    const row = index.get(left);
+    const col = index.get(right);
+    matrix[row][col] = value;
+    matrix[col][row] = value;
+  }
+  return { params: { ...DEFAULTS }, sentences, matrix, initialA: a, initialB: b };
 }
 
 test("global maximum wins even when it is not the first B; only one item is consumed", () => {
-  const w = world([sentence("A1", "f1"), sentence("A2", "f2")],
-    [sentence("B1", "f3"), sentence("B2", "f2")],
-    [[1, .2, .4], [.2, 1, .3], [.4, .3, 1]]);
+  const w = world(
+    [sentence("A1"), sentence("A2")],
+    [sentence("B1"), sentence("B2")],
+    { "A2|B2": 0.9, "A1|B1": 0.2, "A2|B1": 0.4, "A1|B2": 0.3 },
+  );
   const before = start(w);
   const snapshot = structuredClone(before);
   const after = step(before);
   assert.equal(after.log[0].selected.target, "A2");
   assert.equal(after.log[0].selected.sentence.id, "B2");
   assert.equal(after.log[0].selected.label, "duplicate");
+  assert.equal(after.a.find((sentence) => sentence.id === "A2").text, "A2");
+  assert.ok(after.a.find((sentence) => sentence.id === "A2").carries.includes("B2"));
   assert.deepEqual(after.b.map(s => s.id), ["B1"]);
   assert.equal(after.comparisons, 4);
   assert.deepEqual(before, snapshot);
 });
 
 test("ties are resolved by A ID then B ID regardless of input order", () => {
-  const w = world([sentence("A2", "f1"), sentence("A1", "f1")],
-    [sentence("B2", "f1"), sentence("B1", "f1")], [[1]]);
+  const w = world(
+    [sentence("A2"), sentence("A1")],
+    [sentence("B2"), sentence("B1")],
+    { "A1|B1": 1, "A1|B2": 1, "A2|B1": 1, "A2|B2": 1 },
+  );
   for (const a of [w.initialA, [...w.initialA].reverse()]) {
     for (const b of [w.initialB, [...w.initialB].reverse()]) {
       const selected = selectPair(w, a, b);
@@ -38,34 +53,68 @@ test("ties are resolved by A ID then B ID regardless of input order", () => {
   }
 });
 
-test("high similarity means D even for disjoint atoms", () => {
-  const w = world([sentence("A1", "f1", "f2"), sentence("A2", "f3")],
-    [sentence("B1", "f1")], [[1, 0, .9], [0, 1, 0], [.9, 0, 1]]);
+test("the largest stored sentence similarity is chosen", () => {
+  const w = world(
+    [sentence("A1"), sentence("A2")],
+    [sentence("B1")],
+    { "A1|B1": 0.2, "A2|B1": 0.9 },
+  );
   const selected = selectPair(w, w.initialA, w.initialB);
   assert.equal(selected.target, "A2");
   assert.equal(selected.label, "duplicate");
 });
 
-test("fusion changes the next maximum; similarities are recomputed", () => {
-  const w = world([sentence("A1", "f1"), sentence("A2", "f3")],
-    [sentence("B1", "f1", "f2"), sentence("B2", "f2"), sentence("B3", "f4")],
-    [[1, .2, 0, 0], [.2, 1, .4, 0], [0, .4, 1, .5], [0, 0, .5, 1]]);
+test("fusion reevaluates only the merged source row", () => {
+  const w = world(
+    [sentence("A1"), sentence("A2")],
+    [sentence("B1"), sentence("B2"), sentence("B3")],
+    { "A1|B1": 0.45, "A2|B1": 0.2, "A1|B2": 0.4, "A2|B2": 0.1, "A1|B3": 0.05, "A2|B3": 0 },
+  );
   const initial = start(w);
   const afterFusion = step(initial);
   assert.equal(afterFusion.log[0].selected.sentence.id, "B1");
   assert.equal(afterFusion.log[0].selected.label, "fusion");
-  assert.deepEqual(afterFusion.a[0].atoms, ["f1", "f2"]);
+  assert.ok(afterFusion.a[0].carries.includes("B1"));
+  assert.equal(sentenceSimilarity(w, "A1", "B2"), 0.4);
+  const freshB2 = sentenceSimilarity(w, "A1", "B2", afterFusion.matrix);
+  const freshB3 = sentenceSimilarity(w, "A1", "B3", afterFusion.matrix);
+  assert.notEqual(freshB2, 0.4);
+  assert.ok(freshB2 >= w.params.onMin && freshB2 <= w.params.onMax);
+  assert.ok(freshB3 >= w.params.onMin && freshB3 <= w.params.onMax);
+  assert.equal(sentenceSimilarity(w, "A2", "B2", afterFusion.matrix), 0.1);
+  assert.equal(sentenceSimilarity(w, "A2", "B3", afterFusion.matrix), 0);
+  const fusedHeap = activeHeap(afterFusion);
+  assert.equal(fusedHeap.length, afterFusion.a.length * afterFusion.b.length);
+  assert.equal(fusedHeap.find((item) => item.a === "A2" && item.b === "B2").sim, 0.1);
+  assert.equal(fusedHeap.find((item) => item.a === "A1" && item.b === "B2").sim, freshB2);
   const next = step(afterFusion);
-  assert.equal(next.log[1].selected.sentence.id, "B2");
   assert.equal(next.log[1].selected.target, "A1");
-  assert.equal(next.log[1].selected.label, "fusion");
-  assert.equal(next.comparisons, 10);
+  assert.equal(next.log[1].selected.sim, Math.max(freshB2, freshB3));
   assert.deepEqual(step(afterFusion), next);
 });
 
+test("add reveals a row already stored between B sentences", () => {
+  const w = world(
+    [sentence("A1")],
+    [sentence("B1"), sentence("B2")],
+    { "A1|B1": -0.2, "A1|B2": -0.4, "B1|B2": 0.6 },
+  );
+  const afterAdd = step(start(w));
+  assert.equal(afterAdd.log[0].selected.label, "new");
+  assert.equal(afterAdd.comparisons, 3);
+  const next = step(afterAdd);
+  assert.equal(next.log[1].selected.target, "B1");
+  assert.equal(next.log[1].selected.sentence.id, "B2");
+  assert.equal(next.log[1].selected.sim, 0.6);
+  assert.equal(next.comparisons, 3);
+});
+
 test("R stops the entire loop, preserves B and performs final cleanup", () => {
-  const w = world([sentence("A1", "f1"), sentence("A2", "f1")],
-    [sentence("B1", "f2"), sentence("B2", "f2")], [[1, -.5], [-.5, 1]]);
+  const w = world(
+    [sentence("A1", "fact", ["f1"]), sentence("A2", "fact", ["f1"])],
+    [sentence("B1", "fact", ["f2"]), sentence("B2", "fact", ["f2"])],
+    { "A1|B1": -0.95, "A1|B2": -0.95, "A2|B1": -0.95, "A2|B2": -0.95 },
+  );
   const initial = start(w);
   const snapshot = structuredClone(initial);
   const last = step(initial);
@@ -86,22 +135,24 @@ test("R stops the entire loop, preserves B and performs final cleanup", () => {
   assert.equal(run(last), last);
 });
 
-test("R can succeed with only noise remaining in B", () => {
-  const w = world([sentence("A1", "f1")],
-    [sentence("B1", "f1"), sentence("B2", "x1")], [[1, -.5], [-.5, 1]]);
-  w.atoms[1] = { id: "x1", kind: "infect" };
+test("R can leave a sentence whose fact is already covered", () => {
+  const leftover = sentence("B2", "fact", ["S1"]);
+  const w = world(
+    [sentence("A1", "fact", ["S1"])],
+    [sentence("B1", "fact", ["S1"]), leftover],
+    { "A1|B1": 1, "A1|B2": -0.95 },
+  );
   const last = run(start(w));
   assert.equal(last.stopReason, "reject");
   assert.deepEqual(last.log.map(t => t.selected.label), ["duplicate", "reject"]);
-  assert.deepEqual(last.b, [sentence("B2", "x1")]);
+  assert.deepEqual(last.b, [leftover]);
   assert.equal(assess(last).success, true);
-  assert.deepEqual(assess(last).infectIn, []);
+  assert.deepEqual(assess(last).missing, []);
   assert.deepEqual(assess(last).leftover, ["B2"]);
 });
 
 test("R uses a strict threshold; equality continues processing", () => {
-  const w = world([sentence("A1", "f1")], [sentence("B1", "f2")],
-    [[1, -.25], [-.25, 1]]);
+  const w = world([sentence("A1")], [sentence("B1")], { "A1|B1": -0.9 });
   const last = step(start(w));
   assert.equal(last.log[0].selected.label, "new");
   assert.equal(last.stopReason, "empty-b");
@@ -111,9 +162,8 @@ test("R uses a strict threshold; equality continues processing", () => {
 
 test("decision intervals cover endpoints and both sides of each boundary", () => {
   for (const [sim, expected] of [
-    [-1, "reject"], [-.250001, "reject"], [-.25, "new"], [-.249999, "new"],
-    [0, "new"], [.249999, "new"], [.25, "fusion"], [.250001, "fusion"],
-    [.749999, "fusion"], [.75, "duplicate"], [.750001, "duplicate"], [1, "duplicate"],
+    [-1, "reject"], [-0.900001, "reject"], [-0.9, "new"], [-0.899999, "new"],
+    [-0.000001, "new"], [0, "fusion"], [0.899999, "fusion"], [0.9, "duplicate"], [1, "duplicate"],
   ]) {
     assert.equal(decisionFromSimilarity(sim), expected, `R(a,b) = ${sim}`);
   }
@@ -122,29 +172,45 @@ test("decision intervals cover endpoints and both sides of each boundary", () =>
   }
 });
 
-test("a subset is not automatically D and shared atoms are not automatically F", () => {
-  const subsetWorld = world([sentence("A1", "f1", "f2")], [sentence("B1", "f1")],
-    [[1, 0], [0, 1]]);
-  assert.equal(selectPair(subsetWorld, subsetWorld.initialA, subsetWorld.initialB).label, "fusion");
-  const overlapWorld = world([sentence("A1", "f1", "f2")], [sentence("B1", "f1", "f3")],
-    [[1, -.2, -.2], [-.2, 1, -.2], [-.2, -.2, 1]]);
-  assert.equal(selectPair(overlapWorld, overlapWorld.initialA, overlapWorld.initialB).label, "new");
+test("decision ranges are settings, overlap prefers D then F then A, and swapped ends are ordered", () => {
+  const loose = world([sentence("A1")], [sentence("B1")], { "A1|B1": 0.5 });
+  loose.params = { ...loose.params, duplicateFrom: 0.4, duplicateTo: 1 };
+  assert.equal(selectPair(loose, loose.initialA, loose.initialB).label, "duplicate");
+  const gap = world([sentence("A1")], [sentence("B1")], { "A1|B1": 0.5 });
+  gap.params = {
+    ...gap.params,
+    duplicateFrom: 0.8, duplicateTo: 1,
+    fusionFrom: 0.6, fusionTo: 0.7,
+    addFrom: -0.2, addTo: 0.2,
+    rejectFrom: -1, rejectTo: -0.8,
+  };
+  assert.equal(selectPair(gap, gap.initialA, gap.initialB).label, "reject");
+  const swapped = generate({ ...DEFAULTS, fusionFrom: 0.7, fusionTo: 0.2 });
+  assert.deepEqual(decisionThresholds(swapped.params).fusion, { from: 0.2, to: 0.7 });
+  assert.equal(swapped.params.fusionFrom, 0.2);
+  assert.equal(swapped.params.fusionTo, 0.7);
+});
+
+test("the label follows the stored sentence similarity", () => {
+  const fusion = world([sentence("A1")], [sentence("B1")], { "A1|B1": 0.25 });
+  assert.equal(selectPair(fusion, fusion.initialA, fusion.initialB).label, "fusion");
+  const added = world([sentence("A1")], [sentence("B1")], { "A1|B1": -0.25 });
+  assert.equal(selectPair(added, added.initialA, added.initialB).label, "new");
 });
 
 test("generation preserves negative similarities and clamps only outside [-1, 1]", () => {
-  const w = generate({ ...DEFAULTS, facts: 2, infects: 1, onMin: -.8, onMax: -.4, infectSim: -.9 });
-  assert.ok(w.matrix[0][1] >= -.8 && w.matrix[0][1] <= -.4);
-  assert.equal(w.matrix[0][2], -.9);
-  assert.equal(w.matrix[2][0], -.9);
+  const w = generate({ ...DEFAULTS, facts: 2, onMin: -0.8, onMax: -0.4 });
+  assert.equal(w.sentences.length, 2);
+  assert.ok(w.matrix[0][1] >= -0.8 && w.matrix[0][1] <= -0.4);
+  assert.equal(w.matrix[1][0], w.matrix[0][1]);
   assert.equal(w.matrix[0][0], 1);
-  const clamped = generate({ ...DEFAULTS, onMin: -2, onMax: 2, infectSim: -2 });
+  const clamped = generate({ ...DEFAULTS, onMin: -2, onMax: 2 });
   assert.equal(clamped.params.onMin, -1);
   assert.equal(clamped.params.onMax, 1);
-  assert.equal(clamped.params.infectSim, -1);
 });
 
 test("empty documents stop without inventing a pair or consuming B", () => {
-  const w = world([], [sentence("B1", "f1")], [[1]]);
+  const w = world([], [sentence("B1")], {});
   const stopped = step(start(w));
   assert.equal(stopped.stopReason, "empty-a");
   assert.deepEqual(stopped.b, w.initialB);
@@ -173,6 +239,70 @@ test("generated worlds have reproducible runs; only the R step leaves B intact",
     assert.equal(first.stopReason, "empty-b");
     assert.equal(first.b.length, 0);
   }
+});
+
+test("off-topic prototype keeps the source and rejects B", () => {
+  const result = evaluate(prototypeOffTopic(), algorithmById("dfar"));
+  assert.deepEqual(result.source.map(sentence => sentence.id), ["AS1", "AS2"]);
+  assert.deepEqual(result.marks.map(mark => mark.mark), ["zostało", "zostało", "odrzucone", "odrzucone"]);
+  assert.equal(result.score.reward, 0.5);
+  assert.equal(result.score.value, 0.5);
+  assert.equal(result.score.success, false);
+});
+
+test("one named fact enters, and leaving the source out scores half", () => {
+  const taken = evaluate(prototypeOneFact(), algorithmById("dfar"));
+  assert.deepEqual(taken.source.map(sentence => sentence.id), ["AS1", "BS1"]);
+  assert.equal(taken.marks.find(mark => mark.id === "BS1").mark, "doszło");
+  assert.equal(taken.marks.find(mark => mark.id === "BS2").mark, "odrzucone");
+  assert.equal(taken.score.reward, 2 / 3);
+  assert.equal(taken.score.value, 2 / 3);
+  const left = evaluate(prototypeOneFact(), algorithmById("keep-source"));
+  assert.deepEqual(left.source.map(sentence => sentence.id), ["AS1"]);
+  assert.equal(left.score.reward, 1 / 3);
+  assert.equal(left.score.value, 1 / 3);
+  assert.equal(left.cells[0].stop, "kept");
+  assert.equal(trace(prototypeOneFact(), algorithmById("keep-source")).films.length, 0);
+});
+
+test("the heap pops every duplicate before any fusion, across articles", () => {
+  const source = [sentence("S1")];
+  const second = [sentence("S2")];
+  const third = [sentence("S3")];
+  const world = {
+    params: { ...DEFAULTS },
+    sentences: [...source, ...second, ...third],
+    matrix: [[1, 0.25, 0.9], [0.25, 1, 0], [0.9, 0, 1]],
+    initialA: source,
+    initialB: [...second, ...third],
+    articles: [
+      { id: "Źródło", sentences: source },
+      { id: "Artykuł 2", sentences: second },
+      { id: "Artykuł 3", sentences: third },
+    ],
+  };
+  const filmed = trace(world, algorithmById("dfar"));
+  const top = activeHeap(filmed.films[0].frames[0]);
+  assert.deepEqual(top.map(item => item.b), ["S3", "S2"]);
+  assert.deepEqual(filmed.evaluation.log.map(turn => [turn.selected.label, turn.selected.sentence.id]), [
+    ["duplicate", "S3"],
+    ["fusion", "S2"],
+  ]);
+  assert.equal(filmed.films.length, 1);
+  assert.equal(filmed.evaluation.marks.find(mark => mark.id === "S1").mark, "scalone");
+  assert.equal(filmed.evaluation.source.find((sentence) => sentence.id === "S1").text, "S1 + S2");
+  assert.equal(filmed.evaluation.marks.find(mark => mark.id === "S3").text, "S3 (S1)");
+  assert.equal(filmed.evaluation.marks.find(mark => mark.id === "S3").mark, "duplikat");
+});
+
+test("sentences outside the source are split across the other articles", () => {
+  const world = generate({ ...DEFAULTS, facts: 4, sentencesA: 2, articles: 3 });
+  assert.deepEqual(world.initialA.map((sentence) => sentence.id), ["AS1", "AS2"]);
+  assert.deepEqual(world.articles.map((article) => article.id), ["A", "B", "C"]);
+  const others = world.articles.slice(1);
+  assert.equal(others.reduce((sum, article) => sum + article.sentences.length, 0), 2);
+  assert.deepEqual(others.flatMap((article) => article.sentences.map((sentence) => sentence.id)).sort(), ["BS1", "CS1"]);
+  assert.equal(world.sentences.length, 4);
 });
 
 test("benchmark runs the deterministic algorithm on 100 input seeds", async () => {

@@ -459,6 +459,7 @@ textarea.field {
 }
 
 .grid tr.chosen td,
+.grid tr.chosen th,
 .grid td.chosen {
   background: #000;
   color: #fff;
@@ -981,6 +982,8 @@ svg text {
 
 .playground {
   align-items: stretch;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .playground p {
@@ -1014,7 +1017,10 @@ svg text {
 
 .play-card {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 24px;
+  width: 100%;
+  max-width: 100%;
 }
 
 .play-help {
@@ -1089,22 +1095,153 @@ svg text {
   background: #000;
 }
 
-.playground .grid {
-  display: block;
+.play-scroll {
+  width: 100%;
+  min-width: 0;
   max-width: 100%;
-  overflow-x: auto;
+  max-height: min(70vh, 640px);
+  overflow: auto;
+  border: 1px solid #ddd;
 }
 
-.playground .play-similarity {
-  align-self: center;
-  width: fit-content;
-  margin-inline: auto;
+.play-scroll .grid {
+  width: max-content;
+  min-width: 100%;
+}
+
+.play-scroll thead th {
+  position: sticky;
+  top: 0;
+  background: #fff;
+  z-index: 2;
+}
+
+.play-scroll tbody th {
+  position: sticky;
+  left: 0;
+  background: #fff;
+  z-index: 1;
+}
+
+.play-scroll thead th:first-child {
+  left: 0;
+  z-index: 3;
+}
+
+.play-scroll tr.chosen th {
+  background: #000;
+  color: #fff;
+}
+
+.playground .bar {
+  justify-content: flex-start;
+}
+
+.play-film {
+  display: grid;
+  gap: 16px;
+}
+
+.play-why {
+  max-width: 72ch;
+  margin: 0;
+}
+
+.play-marks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.play-marks li {
+  display: grid;
+  grid-template-columns: 8.5rem minmax(0, 1fr);
+  gap: 12px;
+  margin: 8px 0;
+}
+
+.play-mark {
+  font-weight: 700;
+}
+
+.play-heaps {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
+.play-beat {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.play-heap-panel h4,
+.play-heap-panel p {
+  margin: 0 0 8px;
+}
+
+.play-heap-scroll {
+  max-height: min(40vh, 320px);
+  overflow: auto;
+}
+
+.play-heap {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.play-heap li {
+  display: grid;
+  grid-template-columns: 2rem minmax(8rem, 1fr) 4.5rem 1.5rem auto;
+  gap: 8px;
+  padding: 4px 0;
+}
+
+.play-heap li.chosen {
+  font-weight: 700;
+}
+
+.play-cell {
+  position: relative;
+  min-width: 3.4rem;
+  padding: 16px 6px 4px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.play-cell small {
+  position: absolute;
+  top: 2px;
+  right: 4px;
+  font-size: 10px;
+  font-weight: 700;
 }
 
 .play-fields {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px 16px;
+}
+
+.play-ranges {
+  display: grid;
+  gap: 10px;
+}
+
+.play-range {
+  display: grid;
+  grid-template-columns: 8.5rem minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px 12px;
+  align-items: end;
+}
+
+.play-range > span {
+  font-size: 13px;
+  padding-bottom: 8px;
 }
 
 .play-field {
@@ -1231,7 +1368,10 @@ svg text {
   }
 
   .play-fields,
-  .play-docs {
+  .play-docs,
+  .play-heaps,
+  .play-beat,
+  .play-range {
     grid-template-columns: 1fr;
   }
 }

@@ -1,14 +1,23 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Button from "./components/Button";
 import ButtonBar from "./components/ButtonBar";
 import {
+  ALGORITHMS,
   DEFAULTS,
-  DECISION_THRESHOLDS,
+  PROTOTYPES,
+  decisionThresholds,
+  algorithmById,
+  activeHeap,
+  benchmark,
+  decisionFromSimilarity,
   generate,
-  showAtoms,
-  similarityDetail,
-  start,
-  step,
+  gridBeats,
+  sentenceSimilarity,
+  type GridBeat,
+  trace,
+  type ArticleFilm,
+  type BenchmarkRow,
+  type Evaluation,
   type Label,
   type LoopState,
   type Params,
@@ -24,39 +33,43 @@ const LABEL_NAMES: Record<Label, string> = {
 };
 
 const STOP_REASONS = {
-  "empty-b": "B jest puste - koniec pętli.",
-  "empty-a": "A jest puste. Brak par do porównania - pętla zatrzymana.",
-  reject: "Decyzja R zatrzymała pętlę. Niewykorzystane fakty pozostają w B.",
+  "empty-b": "Ten artykuł jest wyczerpany.",
+  "empty-a": "Źródło jest puste. Nie ma par, więc ten artykuł się zamyka.",
+  reject: "Decyzja R urywa całą pętlę. Reszta kopca zostaje poza źródłem.",
+};
+
+const SHORT: Record<Label, string> = {
+  duplicate: "D",
+  fusion: "F",
+  new: "A",
+  reject: "R",
 };
 
 const FIELDS: { key: keyof Params; label: string; step?: number; min?: number; max?: number }[] = [
   { key: "seed", label: "Ziarno" },
-  { key: "facts", label: "Liczba właściwych atomów (f)" },
-  { key: "infects", label: "Liczba atomów szumu (x)" },
-  { key: "sentencesA", label: "Liczba zdań w A" },
-  { key: "sentencesB", label: "Liczba zdań w B" },
-  { key: "sentenceMin", label: "Atomy w zdaniu, od" },
-  { key: "sentenceMax", label: "Atomy w zdaniu, do" },
-  { key: "pInfect", label: "Prawdopodobieństwo szumu w B (0,25 = 25% szans, że losowane zdanie B będzie szumem)", step: 0.05 },
-  { key: "onMin", label: "Podobieństwo faktów, od (dolna granica losowanych podobieństw między różnymi atomami f)", step: 0.01, min: -1, max: 1 },
-  { key: "onMax", label: "Podobieństwo faktów, do (górna granica losowanych podobieństw między różnymi atomami f; atom do siebie ma 1)", step: 0.01, min: -1, max: 1 },
-  { key: "infectSim", label: "Podobieństwo atomów szumu (wartość dla par z atomem x; poniżej -0,25 prowadzi do R, atom do siebie ma 1)", step: 0.01, min: -1, max: 1 },
+  { key: "facts", label: "Liczba zdań" },
+  { key: "sentencesA", label: "Liczba zdań w źródle A" },
+  { key: "articles", label: "Liczba artykułów, razem ze źródłem", min: 2 },
+  { key: "onMin", label: "Podobieństwo, od", step: 0.01, min: -1, max: 1 },
+  { key: "onMax", label: "Podobieństwo, do", step: 0.01, min: -1, max: 1 },
+];
+
+const DECISION_RANGES: { label: string; from: keyof Params; to: keyof Params }[] = [
+  { label: "Duplikat D", from: "duplicateFrom", to: "duplicateTo" },
+  { label: "Fuzja F", from: "fusionFrom", to: "fusionTo" },
+  { label: "Add A", from: "addFrom", to: "addTo" },
+  { label: "Redundant R", from: "rejectFrom", to: "rejectTo" },
 ];
 
 const FIELD_GROUPS: { title: string; description: string; keys: (keyof Params)[] }[] = [
   {
-    title: "Dokumenty i informacje",
-    description: "A uzupełniamy informacjami z B. To samo ziarno odtwarza ten sam przykład.",
-    keys: ["seed", "facts", "sentencesA", "sentencesB", "sentenceMin", "sentenceMax"],
+    title: "Dokumenty",
+    description: "Liczba zdań to całość. Tyle, ile wskażesz, ląduje w A jako AS1, AS2, …. Reszta dzieli się na B, C, … jako BS1, CS1. To samo ziarno odtwarza ten sam przykład.",
+    keys: ["seed", "facts", "sentencesA", "articles"],
   },
   {
-    title: "Szum w B",
-    description: "Atomy x to informacje, które nie powinny trafić do A. Prawdopodobieństwo podaj od 0 do 1.",
-    keys: ["infects", "pInfect", "infectSim"],
-  },
-  {
-    title: "Podobieństwa właściwych atomów",
-    description: "Zakres losowanych wartości od -1 do 1. Progi decyzji są stałe i opisane powyżej.",
+    title: "Podobieństwa zdań",
+    description: "Każda para losuje się z tego zakresu. Bazowo od −1 do 1.",
     keys: ["onMin", "onMax"],
   },
 ];
@@ -91,201 +104,262 @@ function Field({
   );
 }
 
-function SentenceStar({
-  center,
-  leaves,
+type Stage = { before: LoopState; after: LoopState; article: string };
+
+function owner(world: World, id: string | undefined): string {
+  if (!id) return "";
+  return world.articles?.find((article) => article.sentences.some((sentence) => sentence.id === id))?.id ?? "";
+}
+
+function stagesOf(films: ArticleFilm[]): Stage[] {
+  return films.flatMap((film) => film.frames.slice(1).map((after, index) => ({
+    before: film.frames[index],
+    after,
+    article: film.article,
+  })));
+}
+
+function why(selected: LoopState["log"][number]["selected"]): string {
+  const pair = `${selected.target} × ${selected.sentence.id}`;
+  const value = selected.sim.toFixed(3);
+  if (selected.label === "duplicate") {
+    return `Największa para to ${pair}, R = ${value}. To D, bo od 0,75 w górę. Kolumna ${selected.sentence.id} znika, a wiersz dostaje dopisek. Liczby w komórkach zostają.`;
+  }
+  if (selected.label === "fusion") {
+    return `Największa para to ${pair}, R = ${value}. To F. Wiersz dostaje dopisek, liczby w tym wierszu zostają, a kolumna ${selected.sentence.id} znika. Siatki nie liczymy od nowa.`;
+  }
+  if (selected.label === "new") {
+    return `Największa para to ${pair}, R = ${value}. To A. ${selected.sentence.id} przechodzi do A jako nowy wiersz. Jego liczby wobec reszty B były już zapisane.`;
+  }
+  return `Największa para to ${pair}, R = ${value}. To R, bo poniżej −0,25. Pętla staje, a tabela zostaje.`;
+}
+
+function PairTable({
+  title,
+  world,
+  rows,
+  columns,
+  chosen,
 }: {
-  center: Sentence;
-  leaves: { sentence: Sentence; sim: number; best: boolean }[];
-}) {
-  const size = 420;
-  const cx = size / 2;
-  const cy = size / 2;
-  const radius = 150;
-  const points = leaves.map((_, index) => {
-    const angle = (2 * Math.PI * index) / Math.max(leaves.length, 1) - Math.PI / 2;
-    return { x: cx + radius * Math.cos(angle), y: cy + radius * Math.sin(angle) };
-  });
-
-  return (
-    <figure className="play-star">
-      <svg viewBox={`0 0 ${size} ${size}`} role="img" aria-label={`Powiązania zdania ${center.id}`}>
-        {leaves.map((leaf, index) => {
-          const point = points[index];
-          return (
-            <g key={leaf.sentence.id}>
-              <line
-                x1={cx}
-                y1={cy}
-                x2={point.x}
-                y2={point.y}
-                stroke="#000"
-                strokeWidth={leaf.best ? 2.5 : 1}
-              />
-              <text x={(cx + point.x) / 2} y={(cy + point.y) / 2} textAnchor="middle" className="play-edge">
-                {leaf.sim.toFixed(2)}
-              </text>
-              <circle cx={point.x} cy={point.y} r="8" />
-              <text x={point.x} y={point.y + 22} fontSize="11" textAnchor="middle">
-                {leaf.sentence.id} {showAtoms(leaf.sentence.atoms)}
-              </text>
-            </g>
-          );
-        })}
-        <circle cx={cx} cy={cy} r="10" />
-        <text x={cx} y={cy - 18} fontSize="12" textAnchor="middle">
-          {center.id} {showAtoms(center.atoms)}
-        </text>
-      </svg>
-    </figure>
-  );
-}
-
-function trace(world: World): LoopState[] {
-  const frames = [start(world)];
-  let guard = 0;
-  while (!frames[frames.length - 1].done && guard < 1000) {
-    frames.push(step(frames[frames.length - 1]));
-    guard += 1;
-  }
-  return frames;
-}
-
-type Stage = { before: LoopState; after: LoopState };
-
-function stagesOf(frames: LoopState[]): Stage[] {
-  return frames.slice(1).map((after, index) => ({ before: frames[index], after }));
-}
-
-function StepBody({ world, before, after, index }: {
+  title: string;
   world: World;
-  before: LoopState;
-  after: LoopState;
-  index: number;
+  rows: Sentence[];
+  columns: Sentence[];
+  chosen: { target: string; sentence: string } | null;
 }) {
-  const selected = after.log.length > before.log.length ? after.log[after.log.length - 1].selected : null;
-  const dropped = (after.aBeforeCleanup ?? []).filter((sentence) => !after.a.some((kept) => kept.id === sentence.id));
-  return (
-    <article className="play-step">
-      <h3>Krok {index}. Wybór pary i jedna operacja.</h3>
-      <p>
-        Porównania A × B: {before.a.length * before.b.length}.
-      </p>
-      {selected ? (
-        <>
-          <p>
-            <strong>Wybrana para: {selected.target} × {selected.sentence.id}</strong>, R = {selected.sim.toFixed(3)}.
-            Decyzja: <strong>{LABEL_NAMES[selected.label]}</strong>. {selected.because}
-          </p>
-          <p>
-            {selected.label === "duplicate" ? "Usuwamy wyłącznie wybrany duplikat z B."
-              : selected.label === "reject" ? "Kończymy przetwarzanie B, pozostawiając jego zawartość bez zmian."
-              : selected.label === "fusion" ? "Scalamy wybraną parę w A i usuwamy wykorzystane zdanie z B."
-              : "Dodajemy wybrane zdanie na końcu A i usuwamy je z B."}
-            {after.stopReason ? ` ${STOP_REASONS[after.stopReason]}` : " Następny krok obliczy podobieństwa dla aktualnego A i B."}
-          </p>
-        </>
-      ) : <p>{after.stopReason ? STOP_REASONS[after.stopReason] : "Brak wybranej pary."}</p>}
-      {before.a.length > 0 && before.b.length > 0 ? (
-        <table className="grid summary play-similarity">
-          <caption>Podobieństwa wszystkich par przed operacją. Zaznaczona para ma globalne maksimum.</caption>
-          <thead><tr><th>B / A</th>{before.a.map(a => <th key={a.id}>{a.id}</th>)}</tr></thead>
-          <tbody>{before.b.map(b => (
-            <tr key={b.id}>
-              <th>{b.id} ({showAtoms(b.atoms)})</th>
-              {before.a.map(a => (
-                <td key={a.id} className={selected?.target === a.id && selected.sentence.id === b.id ? "chosen" : undefined}>
-                  {similarityDetail(world, a.atoms, b.atoms).sim.toFixed(3)}
-                  {selected?.target === a.id && selected.sentence.id === b.id ? " ← wybrana" : ""}
-                </td>
-              ))}
-            </tr>
-          ))}</tbody>
-        </table>
-      ) : null}
-      {selected ? (
-        <SentenceStar center={selected.sentence} leaves={before.a.map(a => ({
-          sentence: a,
-          sim: similarityDetail(world, a.atoms, selected.sentence.atoms).sim,
-          best: a.id === selected.target,
-        }))} />
-      ) : null}
-      <div className="play-docs">
-        <Doc title="A przed operacją" sentences={before.a} />
-        <Doc title="B przed operacją" sentences={before.b} />
-        <Doc title="A po operacji" sentences={after.a} />
-        <Doc title="B po operacji" sentences={after.b} />
-      </div>
-      {after.done ? <p>
-        {dropped.length > 0
-          ? `Końcowe sprzątanie usuwa zdania zawarte w innych zdaniach: ${dropped.map(s => s.id).join(", ")}.`
-          : "Końcowe sprzątanie nie usuwa żadnego zdania."}
-      </p> : null}
-    </article>
-  );
-}
-
-function Lattice({ world, loop }: { world: World; loop: LoopState }) {
-  const facts = world.atoms.filter((atom) => atom.kind === "fact");
-  const infects = world.atoms.filter((atom) => atom.kind === "infect");
-  const columns = [...facts, ...infects];
-  const turn = loop.log[loop.log.length - 1];
-  const moved = new Set([...(turn?.removed ?? []), ...(turn?.applied.map((item) => item.sentence) ?? [])]);
-
-  function rows(title: string, sentences: { id: string; atoms: string[] }[]) {
-    return (
-      <>
-        <tr>
-          <th colSpan={columns.length + 1}>{title}</th>
-        </tr>
-        {sentences.length === 0 ? (
-          <tr>
-            <td colSpan={columns.length + 1}>pusto</td>
-          </tr>
-        ) : (
-          sentences.map((sentence) => (
-            <tr key={sentence.id} className={moved.has(sentence.id) ? "play-moved" : undefined}>
-              <th>{sentence.id}</th>
-              {columns.map((atom) => (
-                <td key={atom.id}>{sentence.atoms.includes(atom.id) ? atom.id : ""}</td>
-              ))}
-            </tr>
-          ))
-        )}
-      </>
-    );
+  if (rows.length === 0 || columns.length === 0) {
+    return <p>{title}: tabeli par nie ma, bo A albo B jest puste.</p>;
   }
-
   return (
-    <table className="grid summary play-lattice">
-      <caption>
-        {loop.iteration === 0
-          ? "Stan początkowy. Następny wykonuje pierwszy krok."
-          : `Po kroku ${loop.iteration}${loop.done ? ", pętla skończona" : ""}. ${
-              turn
-                ? `Z kolejki wypadło: ${turn.removed.join(", ") || "nic"}. Weszło: ${
-                    turn.applied.map((item) => item.sentence).join(", ") || "nic"
-                  }.`
-                : ""
-            }`}
-      </caption>
+    <table className="grid summary play-similarity">
+      <caption>{title}</caption>
       <thead>
         <tr>
-          <th>Zdanie</th>
-          {columns.map((atom) => (
-            <th key={atom.id}>{atom.id}</th>
-          ))}
+          <th>A / B</th>
+          {columns.map((column) => <th key={column.id}>{column.text}</th>)}
         </tr>
       </thead>
       <tbody>
-        {rows("Dokument A", loop.a)}
-        {rows("Kolejka B", loop.b)}
+        {rows.map((row) => (
+          <tr key={row.id}>
+            <th>{row.text}</th>
+            {columns.map((column) => {
+              const marked = chosen?.target === row.id && chosen.sentence === column.id;
+              return (
+                <td key={column.id} className={marked ? "chosen" : undefined}>
+                  {sentenceSimilarity(world, row.id, column.id).toFixed(3)}
+                  {marked ? " ←" : ""}
+                </td>
+              );
+            })}
+          </tr>
+        ))}
       </tbody>
     </table>
   );
 }
 
-function Doc({ title, sentences }: { title: string; sentences: { id: string; atoms: string[] }[] }) {
+function HeapList({
+  title,
+  items,
+  markTop,
+  thresholds,
+}: {
+  title: string;
+  items: { a: string; b: string; sim: number }[];
+  markTop: string | null;
+  thresholds: ReturnType<typeof decisionThresholds>;
+}) {
+  return (
+    <div>
+      {title ? <h4>{title}</h4> : null}
+      {items.length === 0 ? <p>Kopiec jest pusty.</p> : (
+        <div className="play-heap-scroll">
+        <ol className="play-heap">
+          {items.map((item, index) => (
+            <li key={`${item.a}-${item.b}`} className={index === 0 && markTop ? "chosen" : undefined}>
+              <span>{index + 1}.</span>
+              <span>{item.a} × {item.b}</span>
+              <span>{item.sim.toFixed(3)}</span>
+              <span>{SHORT[decisionFromSimilarity(item.sim, thresholds)]}</span>
+              {index === 0 && markTop ? <span>{markTop}</span> : null}
+            </li>
+          ))}
+        </ol>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function StepBody({ world, before, after, index, article }: {
+  world: World;
+  before: LoopState;
+  after: LoopState;
+  index: number;
+  article: string;
+}) {
+  const selected = after.log.length > before.log.length ? after.log[after.log.length - 1].selected : null;
+  const thresholds = decisionThresholds(world.params);
+  const aAfter = after.aBeforeCleanup ?? after.a;
+  const beforeHeap = activeHeap(before);
+  const stopped = selected?.label === "reject";
+  return (
+    <article className="play-step">
+      <h3>Krok {index}. {article}</h3>
+      {selected ? <p className="play-why">{why(selected)}</p> : <p>{after.stopReason ? STOP_REASONS[after.stopReason] : "Brak wybranej pary."}</p>}
+      <p>
+        Decyzja: {selected ? LABEL_NAMES[selected.label] : "brak"}.
+        {after.stopReason ? ` ${STOP_REASONS[after.stopReason]}` : " Następna klatka zdejmie kolejne maksimum z kopca."}
+      </p>
+      <div className="play-heaps">
+        <HeapList title="Kopiec przed krokiem" items={beforeHeap} markTop="← zdejmowany" thresholds={thresholds} />
+        <HeapList
+          title={stopped ? "Kopiec zostaje, pętla stoi" : "Kopiec po zdjęciu wierzchołka"}
+          items={stopped ? beforeHeap : activeHeap(after)}
+          markTop={stopped ? "← tu staje" : null}
+          thresholds={thresholds}
+        />
+      </div>
+      <div className="play-film">
+        <PairTable
+          title="Tabela przed tym krokiem"
+          world={world}
+          rows={before.a}
+          columns={before.b}
+          chosen={selected ? { target: selected.target ?? "", sentence: selected.sentence.id } : null}
+        />
+        <PairTable
+          title="Tabela po tym kroku"
+          world={world}
+          rows={aAfter}
+          columns={after.b}
+          chosen={null}
+        />
+      </div>
+    </article>
+  );
+}
+
+function cut(value: number): string {
+  const text = Number.isInteger(value) ? value.toFixed(0) : String(value);
+  return text.replace("-", "−");
+}
+
+function caption(sentence: Sentence): string {
+  return sentence.text;
+}
+
+function tally(labels: Label[]): string {
+  const counts = new Map<Label, number>();
+  for (const label of labels) counts.set(label, (counts.get(label) ?? 0) + 1);
+  return [...counts].map(([label, count]) => (count > 1 ? `${SHORT[label]} × ${count}` : SHORT[label])).join(", ");
+}
+
+function heapNote(beat: GridBeat): string {
+  if (beat.heap.length === 0) return "Kopiec jest pusty. Nie ma pary do zdjęcia.";
+  if (beat.key === "weights" || beat.key === "labels") {
+    return "Na górze jest najpodobniejsza para. Duplikaty schodzą całymi kolumnami, zanim kopiec zdejmuje po jednej.";
+  }
+  if (beat.axisOnly) return "Pary, które zostały po zatrzymaniu. Kolejność jest taka, w jakiej schodziłyby dalej.";
+  return "Kolejność zdjęcia. Fuzja poprawia tylko pary swojego wiersza. Add dopisuje pary nowego wiersza. Reszta kopca zostaje.";
+}
+
+function HeapPanel({ beat, thresholds }: { beat: GridBeat; thresholds: ReturnType<typeof decisionThresholds> }) {
+  return (
+    <div className="play-heap-panel">
+      <h4>Kopiec</h4>
+      <p>{heapNote(beat)}</p>
+      {beat.heap.length === 0 ? null : (
+        <HeapList title="" items={beat.heap} markTop="wierzchołek" thresholds={thresholds} />
+      )}
+    </div>
+  );
+}
+
+function GridBeatView({ world, beat }: { world: World; beat: GridBeat }) {
+  const thresholds = decisionThresholds(world.params);
+  if (beat.axisOnly) {
+    return (
+      <article className="play-step">
+        <h3>{beat.title}</h3>
+        <p className="play-why">{beat.why}</p>
+        <div className="play-beat">
+          <ol className="play-doc">
+            {beat.rows.map((row) => <li key={row.id}><strong>{row.text}</strong></li>)}
+          </ol>
+          <HeapPanel beat={beat} thresholds={thresholds} />
+        </div>
+      </article>
+    );
+  }
+  return (
+    <article className="play-step">
+      <h3>{beat.title}</h3>
+      <p className="play-why">{beat.why}</p>
+      {beat.rows.length === 0 || beat.columns.length === 0 ? (
+        <div className="play-beat">
+          <p>Tabeli par nie ma. Zostają wiersze źródła.</p>
+          <HeapPanel beat={beat} thresholds={thresholds} />
+        </div>
+      ) : (
+        <div className="play-beat">
+        <div className="play-scroll">
+          <table className="grid summary play-similarity">
+            <caption>Y to źródło, X to reszta.</caption>
+            <thead>
+              <tr>
+                <th>Y / X</th>
+                {beat.columns.map((column) => <th key={column.id}>{caption(column)}</th>)}
+              </tr>
+            </thead>
+            <tbody>
+              {beat.rows.map((row) => (
+                <tr key={row.id} className={beat.chosen?.row === row.id ? "chosen" : undefined}>
+                  <th>{caption(row)}</th>
+                  {beat.columns.map((column) => {
+                    const sim = sentenceSimilarity(world, row.id, column.id, beat.matrix);
+                    const marked = beat.chosen?.row === row.id && beat.chosen.column === column.id;
+                    return (
+                      <td key={column.id} className={marked ? "chosen play-cell" : "play-cell"}>
+                        {beat.labels ? <small>{SHORT[decisionFromSimilarity(sim, thresholds)]}</small> : null}
+                        {sim.toFixed(2)}
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <HeapPanel beat={beat} thresholds={thresholds} />
+        </div>
+      )}
+    </article>
+  );
+}
+
+function Doc({ title, sentences }: { title: string; sentences: Sentence[] }) {
   return (
     <div>
       <h3>{title}</h3>
@@ -295,7 +369,7 @@ function Doc({ title, sentences }: { title: string; sentences: { id: string; ato
         <ul className="play-doc">
           {sentences.map((sentence) => (
             <li key={sentence.id}>
-              <strong>{sentence.id}</strong> {showAtoms(sentence.atoms)}
+              <strong>{sentence.text}</strong>
             </li>
           ))}
         </ul>
@@ -306,206 +380,301 @@ function Doc({ title, sentences }: { title: string; sentences: { id: string; ato
 
 export default function Playground({ hidden = false }: { hidden?: boolean }) {
   const [params, setParams] = useState<Params>(DEFAULTS);
+  const [algorithmId, setAlgorithmId] = useState(ALGORITHMS[0].id);
   const [world, setWorld] = useState<World | null>(null);
-  const [frames, setFrames] = useState<LoopState[]>([]);
+  const [evaluation, setEvaluation] = useState<Evaluation | null>(null);
+  const [films, setFilms] = useState<ArticleFilm[]>([]);
+  const [beats, setBeats] = useState<GridBeat[]>([]);
   const [cursor, setCursor] = useState(0);
-  const [showLattice, setShowLattice] = useState(false);
+  const [playing, setPlaying] = useState(false);
+  const [bench, setBench] = useState<BenchmarkRow | null>(null);
+  const [benchBusy, setBenchBusy] = useState(false);
+
   function set<K extends keyof Params>(key: K, value: Params[K]) {
     setParams((current) => ({ ...current, [key]: value }));
   }
 
-  function build(next = params): World {
-    const generated = generate(next);
-    const frames = trace(generated);
-    setWorld(generated);
-    setFrames(frames);
+  function open(nextWorld: World, nextAlgorithm = algorithmId) {
+    const traced = trace(nextWorld, algorithmById(nextAlgorithm));
+    setWorld(nextWorld);
+    setEvaluation(traced.evaluation);
+    setFilms(traced.films);
+    setBeats(algorithmById(nextAlgorithm).id === "dfar" ? gridBeats(nextWorld) : []);
     setCursor(0);
-    setShowLattice(false);
-    return generated;
+    setPlaying(false);
   }
 
-  const stages = stagesOf(frames);
-  const stage = stages[cursor] ?? null;
-  const finished = frames.length > 0 ? frames[frames.length - 1] : null;
+  const beat = beats[cursor] ?? null;
+  const algorithm = algorithmById(algorithmId);
+  const thresholds = decisionThresholds(params);
+
+  useEffect(() => {
+    if (!playing) return;
+    if (cursor >= beats.length - 1) {
+      setPlaying(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setCursor((current) => current + 1), 900);
+    return () => window.clearTimeout(timer);
+  }, [playing, cursor, beats.length]);
+
+  function play() {
+    if (playing) {
+      setPlaying(false);
+      return;
+    }
+    if (beats.length === 0) return;
+    if (cursor >= beats.length - 1) setCursor(0);
+    setPlaying(true);
+  }
 
   return (
     <section className="panel wide playground" hidden={hidden}>
       <header className="play-heading">
         <h2>Playground symboliczny</h2>
-        <p>Ustaw dane, wygeneruj przykład i prześledź, jak informacje przechodzą z B do A.</p>
+        <p>Fakt to całe zdanie. Film pokazuje siatkę źródła na Y i reszty na X, i jak ta tabela zmienia się po każdym kroku.</p>
       </header>
       <details className="play-help">
         <summary>Wyjaśnienie procesu i decyzji D / F / A / R</summary>
         <div className="play-help-body">
-          <h3>Co się dzieje po kliknięciu "Generuj"?</h3>
-      <ol className="play-process">
-        <li>
-          <strong>Tworzymy dane symboliczne.</strong> Losujemy dokument A, który będziemy uzupełniać, oraz dokument B
-          z informacjami do rozpatrzenia. Zdania zawierają atomy: f1, f2... to właściwe informacje, a x1, x2... to szum,
-          który nie powinien trafić do A. To samo ziarno i ustawienia dają te same dane.
-        </li>
-        <li>
-          <strong>Losujemy macierz podobieństw atomów.</strong> Jej wartości mieszczą się w zakresie od −1 do 1
-          i nie zmieniają się podczas przebiegu.
-        </li>
-        <li>
-          <strong>Porównujemy wszystkie pary zdań A × B.</strong> Podobieństwo R(a,b) liczymy jako średnią
-          z macierzy dla wszystkich par atomów, po jednym z każdego zdania. Tak obecnie działa model symboliczny.
-        </li>
-        <li>
-          <strong>Wybieramy jedną parę o największym podobieństwie.</strong>
-        </li>
-        <li>
-          <strong>Wykonujemy jedną decyzję według tabeli poniżej.</strong> D usuwa wybrany element z B.
-          F łączy atomy wybranej pary w zdaniu A i usuwa wykorzystany element z B.
-          A dopisuje wybrane zdanie do dokumentu A i usuwa je z B.
-          R zatrzymuje całą pętlę, pozostawiając zawartość B bez zmian.
-        </li>
-        <li>
-          <strong>Ponawiamy porównania dla aktualnych A i B.</strong> Powtarzamy kroki 3-5 do opróżnienia B
-          albo decyzji R. Przy pustym A zatrzymujemy się, bo nie ma par do porównania.
-        </li>
-        <li>
-          <strong>Sprzątamy dokument A.</strong> Usuwamy zdania, których wszystkie atomy zawiera inne zdanie.
-          Z identycznych zdań zachowujemy pierwsze.
-        </li>
-        <li>
-          <strong>Oceniamy wynik.</strong> Sukces oznacza zachowanie wszystkich właściwych informacji
-          z początkowych A i B, brak szumu w A i brak redundantnych zdań.
-          Szum pozostawiony w B po decyzji R nie oznacza porażki.
-        </li>
-        <li>
-          <strong>Przeglądasz obliczoną historię.</strong> Przyciski "Krok 1", "Krok 2"... pokazują podobieństwa,
-          wybraną parę, decyzję oraz stan A i B przed operacją i po niej. "Generuj" oblicza cały przebieg od razu.
-        </li>
-      </ol>
-      <table className="grid summary">
-        <caption>Funkcja decyzyjna według przedziałów z kartki</caption>
-        <thead><tr><th>Podobieństwo R(a,b)</th><th>Decyzja</th></tr></thead>
-        <tbody>
-          <tr><td>[{DECISION_THRESHOLDS.duplicate}; 1]</td><td>D - duplicate</td></tr>
-          <tr><td>[{DECISION_THRESHOLDS.fusion}; {DECISION_THRESHOLDS.duplicate})</td><td>F - fusion</td></tr>
-          <tr><td>[{DECISION_THRESHOLDS.add}; {DECISION_THRESHOLDS.fusion})</td><td>A - add</td></tr>
-          <tr><td>[−1; {DECISION_THRESHOLDS.add})</td><td>R - reject, zatrzymanie pętli</td></tr>
-        </tbody>
-      </table>
+          <ol className="play-process">
+            <li>
+              <strong>Tworzymy zdania.</strong> Każde zdanie jest jednym faktem.
+              To samo ziarno daje ten sam przykład.
+            </li>
+            <li>
+              <strong>Siatka to Y × X.</strong> Wiersze są zdaniami źródła, kolumny zdaniami z reszty. W komórce jest waga pary.
+            </li>
+            <li>
+              <strong>Zmienia się tylko to, co ruszyliśmy.</strong> Duplikat usuwa kolumnę. Fuzja przelicza cały swój wiersz. Add dopisuje wiersz z liczb, które już były.
+            </li>
+            <li>
+              <strong>Najpierw etykiety, potem duplikaty.</strong> D, F, A i R wchodzą w róg każdej komórki. Jedno D w kolumnie zdejmuje całą kolumnę. Wiersz źródła zostaje bez dopisku, a w ciągu na końcu duplikat jest opisany jako BS1 (AS4).
+            </li>
+            <li>
+              <strong>Potem każdy krok to fuzja albo add.</strong> F dokleja kolumnę do wiersza i losuje cały ten wiersz od nowa. A dopisuje nowy wiersz z liczb, które już były. Na końcu zostaje oś Y.
+            </li>
+            <li>
+              <strong>Koniec jest ciągiem.</strong> Długa legenda źródła zostaje przepisana na zdania ze znakiem: zostało, doszło, scalone, duplikat albo odrzucone.
+            </li>
+          </ol>
+          <table className="grid summary">
+            <caption>Funkcja decyzyjna</caption>
+            <thead><tr><th>Podobieństwo R(a,b)</th><th>Decyzja</th></tr></thead>
+            <tbody>
+              <tr><td>[{cut(thresholds.duplicate.from)}; {cut(thresholds.duplicate.to)}]</td><td>D - duplicate</td></tr>
+              <tr><td>[{cut(thresholds.fusion.from)}; {cut(thresholds.fusion.to)}]</td><td>F - fusion</td></tr>
+              <tr><td>[{cut(thresholds.add.from)}; {cut(thresholds.add.to)}]</td><td>A - add</td></tr>
+              <tr><td>[{cut(thresholds.reject.from)}; {cut(thresholds.reject.to)}]</td><td>R - redundant, przerwanie całej pętli</td></tr>
+            </tbody>
+          </table>
         </div>
       </details>
       <section className="play-card" aria-labelledby="play-settings-title">
         <header className="play-heading">
-          <h2 id="play-settings-title">1. Ustawienia generowania</h2>
-          <p>Zmiany pól zostaną zastosowane po ponownym kliknięciu "Generuj".</p>
+          <h2 id="play-settings-title">1. Ustawienia</h2>
+          <p>Zmiany pól wchodzą po kolejnym Generuj.</p>
         </header>
-      {params.infectSim >= DECISION_THRESHOLDS.add || params.onMin < DECISION_THRESHOLDS.add ? (
-        <p>
-          Wybrane ustawienia mogą prowadzić do przyjęcia szumu lub odrzucenia właściwych faktów.
-        </p>
-      ) : null}
-      {FIELD_GROUPS.map(group => (
-        <fieldset className="play-fieldset" key={group.title}>
-          <legend>{group.title}</legend>
-          <p>{group.description}</p>
-          <div className="play-fields">
-            {group.keys.map(key => {
-              const field = FIELDS.find(field => field.key === key)!;
-              return <Field
-                key={key}
-                label={field.label}
-                step={field.step}
-                min={field.min}
-                max={field.max}
-                value={params[key] as number}
-                onChange={(value) => set(key, value as Params[typeof key])}
-              />;
-            })}
+        {FIELD_GROUPS.map((group) => (
+          <fieldset className="play-fieldset" key={group.title}>
+            <legend>{group.title}</legend>
+            <p>{group.description}</p>
+            <div className="play-fields">
+              {group.keys.map((key) => {
+                const field = FIELDS.find((item) => item.key === key)!;
+                return (
+                  <Field
+                    key={key}
+                    label={field.label}
+                    step={field.step}
+                    min={field.min}
+                    max={field.max}
+                    value={params[key] as number}
+                    onChange={(value) => set(key, value as Params[typeof key])}
+                  />
+                );
+              })}
+            </div>
+          </fieldset>
+        ))}
+        <fieldset className="play-fieldset">
+          <legend>Zakresy decyzji</legend>
+          <p>Każda decyzja ma własny zakres od–do. Bazowo duplikat 0,9–1, fuzja 0–0,9, add −0,9–0, redundant −1–−0,9. Gdy zakresy nachodzą na siebie, wygrywa wcześniejsza: D, potem F, potem A, potem R. Liczba poza wszystkimi zakresami jest R. Jeśli od jest większe niż do, Generuj zamienia końce.</p>
+          <div className="play-ranges">
+            {DECISION_RANGES.map((range) => (
+              <div className="play-range" key={range.label}>
+                <span>{range.label}</span>
+                <Field
+                  label="od"
+                  step={0.01}
+                  min={-1}
+                  max={1}
+                  value={params[range.from] as number}
+                  onChange={(value) => set(range.from, value as Params[typeof range.from])}
+                />
+                <Field
+                  label="do"
+                  step={0.01}
+                  min={-1}
+                  max={1}
+                  value={params[range.to] as number}
+                  onChange={(value) => set(range.to, value as Params[typeof range.to])}
+                />
+              </div>
+            ))}
           </div>
         </fieldset>
-      ))}
-        <label className="play-field play-check">
-          <span>Zapewnij obecność wszystkich właściwych atomów w początkowych A i B</span>
-          <input
-            type="checkbox"
-            checked={params.coverAll}
-            onChange={(event) => set("coverAll", event.target.checked)}
-          />
-        </label>
-      <div className="play-actions">
-        <Button className="play-generate" onClick={() => build()}>Generuj</Button>
-      </div>
-      </section>
-      {world ? (
-      <section className="play-card" aria-labelledby="play-history-title">
-        <header className="play-heading">
-          <h2 id="play-history-title">2. Przebieg krok po kroku</h2>
-          <p>Przykład dla ziarna {world.params.seed}. Wybierz krok, żeby zobaczyć jego operację i zmianę dokumentów.</p>
-        </header>
-      {frames[0] ? (
-        <details className="play-detail">
-          <summary>Dokumenty A i B przed pierwszym krokiem</summary>
-          <div className="play-docs">
-            <Doc title="A na starcie" sentences={frames[0].a} />
-            <Doc title="B na starcie" sentences={frames[0].b} />
-          </div>
-        </details>
-      ) : null}
-      {stage ? (
         <div className="play-actions">
-          <Button onClick={() => setShowLattice((value) => !value)} aria-expanded={showLattice}>
-            {showLattice ? "Ukryj tabelę atomów" : "Pokaż tabelę atomów po tym kroku"}
+          <span>Reguła</span>
+          <ButtonBar
+            value={algorithmId}
+            options={ALGORITHMS.map((item) => ({ id: item.id, label: item.label }))}
+            onChange={(id) => {
+              setAlgorithmId(id);
+              setBench(null);
+              if (world) open(world, id);
+            }}
+          />
+        </div>
+        <div className="play-actions">
+          <Button className="play-generate" onClick={() => {
+            const next = generate(params);
+            setParams(next.params);
+            open(next);
+          }}>Generuj</Button>
+          {PROTOTYPES.map((item) => (
+            <Button key={item.id} onClick={() => open(item.build())}>{item.label}</Button>
+          ))}
+          <Button
+            onClick={() => {
+              if (benchBusy) return;
+              setBenchBusy(true);
+              setBench(null);
+              void benchmark(params, undefined, algorithm).then((row) => {
+                setBench(row);
+                setBenchBusy(false);
+              });
+            }}
+          >
+            {benchBusy ? "Liczę 100 ziaren" : "Oceń 100 ziaren"}
           </Button>
         </div>
-      ) : null}
-      {stages.length > 0 ? (
-        <ButtonBar
-          value={String(cursor)}
-          options={stages.map((_, index) => ({
-            id: String(index),
-            label: `Krok ${index + 1}`,
-          }))}
-          onChange={(id) => setCursor(Number(id))}
-        />
-      ) : null}
-      {showLattice && world && stage ? (
-        <Lattice world={world} loop={stage.after} />
-      ) : null}
-      {world && stage ? (
-        <StepBody world={world} before={stage.before} after={stage.after} index={cursor + 1} />
-      ) : null}
+        {bench ? (
+          <p>
+            Reguła {algorithm.label}, 100 ziaren. Średnia nagroda {bench.meanReward.toFixed(2)}. Warunek pełnego sukcesu spełnia {bench.successPercent.toFixed(0)}% przebiegów.
+          </p>
+        ) : null}
       </section>
-      ) : <p className="play-empty">Ustaw parametry i kliknij "Generuj", aby zobaczyć pierwszy przebieg.</p>}
-      {finished?.done ? (
+      {world && evaluation ? (
+        <section className="play-card" aria-labelledby="play-history-title">
+          <header className="play-heading">
+            <h2 id="play-history-title">2. Film tabeli</h2>
+            <p>
+              Reguła {algorithm.label}. Y to zdania źródła, X to reszta. Najpierw etykiety, potem znikają duplikaty, potem każda fuzja i każdy add.
+              {beats.length === 0 ? " Ta reguła nie rusza siatki." : playing ? " Film idzie." : " Możesz iść krokami albo puścić film."}
+            </p>
+          </header>
+          {evaluation.cells.length > 0 ? (
+            <div className="play-scroll">
+              <table className="grid summary">
+                <caption>Ile decyzji spadło na zdania każdego artykułu.</caption>
+                <thead>
+                  <tr>
+                    <th>A / reszta</th>
+                    {evaluation.cells.map((cell) => <th key={cell.article}>{cell.article}</th>)}
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <th>A</th>
+                    {evaluation.cells.map((cell) => (
+                      <td key={cell.article}>
+                        {cell.stop === "kept" ? "zostaw" : tally(cell.decisions) || "brak"}
+                      </td>
+                    ))}
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          ) : null}
+          <details className="play-detail">
+            <summary>Zdania przed pierwszym krokiem</summary>
+            <div className="play-docs">
+              {(world.articles ?? []).map((article) => (
+                <Doc key={article.id} title={article.id === "A" ? "A · źródło" : article.id} sentences={article.sentences} />
+              ))}
+            </div>
+          </details>
+          {beats.length > 0 ? (
+            <div className="play-actions">
+              <Button onClick={play} aria-pressed={playing}>
+                {playing ? "Zatrzymaj" : "Symuluj"}
+              </Button>
+              <span>{beat?.title ?? "Krok"} · {Math.min(cursor + 1, beats.length)} z {beats.length}</span>
+            </div>
+          ) : <p>Ta reguła nie rusza siatki. Zostaje źródło.</p>}
+          {beats.length > 0 ? (
+            <ButtonBar
+              value={String(cursor)}
+              options={beats.map((item, index) => ({
+                id: String(index),
+                label: item.title,
+              }))}
+              onChange={(id) => {
+                setPlaying(false);
+                setCursor(Number(id));
+              }}
+            />
+          ) : null}
+          {beat ? <GridBeatView world={world} beat={beat} /> : null}
+        </section>
+      ) : <p className="play-empty">Ustaw parametry i kliknij Generuj.</p>}
+      {evaluation ? (
         <section className="play-card play-result" aria-labelledby="play-result-title">
           <header className="play-heading">
-            <h2 id="play-result-title">3. Wynik całego przebiegu</h2>
-            <p>To stan po zakończeniu wszystkich {finished.iteration} tur, niezależnie od wybranego wyżej kroku.</p>
+            <h2 id="play-result-title">3. Ciąg oznaczonych zdań</h2>
+            <p>To jest źródło po całym przebiegu, zapisane po kolei. Długa legenda tabeli nie jest tu powtarzana.</p>
           </header>
-          <Doc title="Końcowy dokument A" sentences={finished.a} />
+          <ol className="play-marks">
+            {evaluation.marks.map((mark) => (
+              <li key={`${mark.mark}-${mark.id}`}>
+                <span className="play-mark">{mark.mark}</span>
+                <span>{mark.text}{mark.note ? `. ${mark.note}` : ""}</span>
+              </li>
+            ))}
+          </ol>
+          <p>
+            Nagroda {evaluation.score.reward.toFixed(2)}.
+          </p>
+          <p>
+            Nagroda to udział zdań, które zostały pokryte w źródle.
+          </p>
         </section>
       ) : null}
-      {world && world.atoms.length <= 10 ? (
+      {world && world.sentences.length <= 12 ? (
         <details className="play-detail play-card">
-          <summary>Macierz podobieństw atomów użyta w tym przebiegu</summary>
-        <table className="grid summary">
-          <caption>Wagi par faktów. Średnia tych wag, po jednej parze na fakt z każdego zdania, jest podobieństwem zdań.</caption>
-          <thead>
-            <tr>
-              <th />
-              {world.atoms.map((atom) => (
-                <th key={atom.id}>{atom.id}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {world.atoms.map((row, i) => (
-              <tr key={row.id}>
-                <th>{row.id}</th>
-                {world.matrix[i].map((value, j) => (
-                  <td key={world.atoms[j].id}>{value.toFixed(2)}</td>
-                ))}
+          <summary>Macierz z generacji</summary>
+          <div className="play-scroll">
+          <table className="grid summary">
+            <caption>Macierz z generacji. Późniejsza fuzja losuje od nowa tylko swój wiersz.</caption>
+            <thead>
+              <tr>
+                <th />
+                {world.sentences.map((sentence) => <th key={sentence.id}>{caption(sentence)}</th>)}
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {world.sentences.map((row, i) => (
+                <tr key={row.id}>
+                  <th>{caption(row)}</th>
+                  {world.matrix[i].map((value, j) => (
+                    <td key={world.sentences[j].id}>{value.toFixed(2)}</td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          </div>
         </details>
       ) : null}
     </section>
