@@ -44,6 +44,7 @@ export type PlayWorld = {
   columnSentences: BuiltSentence[];
   sentenceMatrix: number[][];
   bestMatch: boolean;
+  factSimilarities: Map<string, number>;
 };
 
 export type PlayLabel = "D" | "F" | "A" | "R";
@@ -272,7 +273,9 @@ export function generatePlay(input: PlaySettings, rng: () => number = Math.rando
     const key = [leftId, rightId].sort().join("|");
     const stored = crossed.get(key);
     if (stored !== undefined) return stored;
-    const article = left.article === source.id ? right.article : left.article;
+    const article = left.article === "X" || right.article === "X"
+      ? "X"
+      : left.article === source.id ? right.article : left.article;
     const range = rangeOfArticle.get(article)!;
     const value = uniform(rng, range.from, range.to);
     crossed.set(key, value);
@@ -302,6 +305,18 @@ export function generatePlay(input: PlaySettings, rng: () => number = Math.rando
     settings.bestMatch,
   )));
 
+  // Zamroź też pary other–other potrzebne po add/fusion, aby kolejność
+  // operacji silnika nie wpływała na losowanie wag.
+  const allFacts = [...source.facts, ...otherFacts];
+  const factSimilarities = new Map<string, number>();
+  for (let i = 0; i < allFacts.length; i += 1) {
+    for (let j = i; j < allFacts.length; j += 1) {
+      const left = allFacts[i].id;
+      const right = allFacts[j].id;
+      factSimilarities.set(factPairKey(left, right), pair(left, right, crossed));
+    }
+  }
+
   return {
     settings,
     sourceFacts: source.facts,
@@ -311,5 +326,182 @@ export function generatePlay(input: PlaySettings, rng: () => number = Math.rando
     columnSentences,
     sentenceMatrix,
     bestMatch: settings.bestMatch,
+    factSimilarities,
   };
+}
+
+function factPairKey(left: string, right: string): string {
+  return JSON.stringify([left, right].sort());
+}
+
+export function scorePlaySentences(world: PlayWorld, row: BuiltSentence, column: BuiltSentence): number {
+  return scoreFacts(row.facts.map((fact) => fact.id), column.facts.map((fact) => fact.id), (left, right) => {
+    const value = world.factSimilarities.get(factPairKey(left, right));
+    if (value === undefined) throw new Error(`Brak podobieństwa faktów ${left} / ${right}`);
+    return value;
+  }, world.bestMatch);
+}
+
+/** Kopiec z indeksem pozycji: heapify O(n), zmiana/usunięcie klucza O(log n). */
+class IndexedHeap<T extends { id: string }> {
+  private items: T[];
+  private positions = new Map<string, number>();
+  private better: (left: T, right: T) => boolean;
+
+  constructor(items: T[], better: (left: T, right: T) => boolean) {
+    this.items = [...items];
+    this.better = better;
+    this.items.forEach((item, index) => this.positions.set(item.id, index));
+    for (let i = Math.floor(items.length / 2) - 1; i >= 0; i -= 1) this.down(i);
+  }
+
+  peek(): T | undefined { return this.items[0]; }
+  values(): T[] { return [...this.items]; }
+
+  private swap(a: number, b: number) {
+    [this.items[a], this.items[b]] = [this.items[b], this.items[a]];
+    this.positions.set(this.items[a].id, a);
+    this.positions.set(this.items[b].id, b);
+  }
+
+  private up(index: number): number {
+    while (index > 0) {
+      const parent = Math.floor((index - 1) / 2);
+      if (!this.better(this.items[index], this.items[parent])) break;
+      this.swap(index, parent);
+      index = parent;
+    }
+    return index;
+  }
+
+  private down(index: number) {
+    while (2 * index + 1 < this.items.length) {
+      let child = 2 * index + 1;
+      if (child + 1 < this.items.length && this.better(this.items[child + 1], this.items[child])) child += 1;
+      if (!this.better(this.items[child], this.items[index])) break;
+      this.swap(index, child);
+      index = child;
+    }
+  }
+
+  set(item: T) {
+    const index = this.positions.get(item.id) ?? this.items.length;
+    this.items[index] = item;
+    this.positions.set(item.id, index);
+    this.down(this.up(index));
+  }
+
+  remove(id: string) {
+    const index = this.positions.get(id);
+    if (index === undefined) return;
+    const last = this.items.pop()!;
+    this.positions.delete(id);
+    if (index < this.items.length) {
+      this.items[index] = last;
+      this.positions.set(last.id, index);
+      this.down(this.up(index));
+    }
+  }
+}
+
+export type PlayCandidate = { id: string; target: string | null; sim: number; label: PlayLabel };
+export type PlayOperation = PlayCandidate & {
+  incoming: string;
+  targetBefore: string | null;
+  result: string | null;
+  comparisons: number;
+};
+export type PlayEngineView = {
+  source: BuiltSentence[];
+  pending: BuiltSentence[];
+  heap: PlayCandidate[];
+  log: PlayOperation[];
+  initialComparisons: number;
+  updatedComparisons: number;
+  done: boolean;
+};
+
+const labelPriority: Record<PlayLabel, number> = { D: 0, F: 1, A: 2, R: 3 };
+export function comparePlayCandidates(left: PlayCandidate, right: PlayCandidate): number {
+  return labelPriority[left.label] - labelPriority[right.label]
+    || right.sim - left.sim || left.id.localeCompare(right.id)
+    || (left.target ?? "").localeCompare(right.target ?? "");
+}
+
+/** Każda kolumna ma kopiec dopasowań; globalny kopiec wybiera operację. */
+export function createPlayEngine(world: PlayWorld) {
+  const clone = (sentence: BuiltSentence): BuiltSentence => ({
+    ...sentence, facts: sentence.facts.map((fact) => ({ ...fact })),
+  });
+  const source = new Map(world.rowSentences.map((sentence) => [sentence.id, clone(sentence)]));
+  const pending = new Map(world.columnSentences.map((sentence) => [sentence.id, clone(sentence)]));
+  const matches = new Map<string, IndexedHeap<{ id: string; sim: number }>>();
+  const log: PlayOperation[] = [];
+  const initialComparisons = source.size * pending.size;
+  let updatedComparisons = 0;
+
+  function candidate(id: string): PlayCandidate {
+    const best = matches.get(id)!.peek();
+    return { id, target: best?.id ?? null, sim: best?.sim ?? 0,
+      label: best ? labelSimilarity(best.sim, world.settings) : "A" };
+  }
+
+  world.columnSentences.forEach((column, columnIndex) => {
+    const pairs = world.rowSentences.map((row, rowIndex) => ({
+      id: row.id, sim: world.sentenceMatrix[rowIndex][columnIndex],
+    }));
+    matches.set(column.id, new IndexedHeap(pairs,
+      (left, right) => left.sim > right.sim || (left.sim === right.sim && left.id.localeCompare(right.id) < 0)));
+  });
+  // Budowa od dołu zamiast kolejnych insertów: liniowo względem liczby wpisów.
+  const heap = new IndexedHeap([...pending.keys()].map(candidate),
+    (left, right) => comparePlayCandidates(left, right) < 0);
+
+  function snapshot(): PlayEngineView {
+    return {
+      source: [...source.values()].map(clone), pending: [...pending.values()].map(clone),
+      heap: heap.values().map((item) => ({ ...item })), log: log.map((item) => ({ ...item })),
+      initialComparisons, updatedComparisons, done: pending.size === 0,
+    };
+  }
+
+  function applyNext(): void {
+    const selected = heap.peek();
+    if (!selected) return;
+    const incoming = pending.get(selected.id)!;
+    const target = selected.target === null ? undefined : source.get(selected.target);
+    pending.delete(selected.id);
+    matches.delete(selected.id);
+    heap.remove(selected.id);
+    let changed: BuiltSentence | undefined;
+    if (selected.label === "F" && target) {
+      const facts = [...new Map([...target.facts, ...incoming.facts].map((fact) => [fact.id, fact])).values()];
+      changed = { ...target, facts, text: facts.map((fact) => fact.id).join(" + ") };
+    } else if (selected.label === "A") {
+      changed = clone(incoming);
+    }
+    if (changed) {
+      source.set(changed.id, changed);
+      // Tylko nowy/zmieniony wiersz. Inne podobieństwa zostają w kopcach.
+      for (const column of pending.values()) {
+        matches.get(column.id)!.set({ id: changed.id, sim: scorePlaySentences(world, changed, column) });
+        heap.set(candidate(column.id));
+      }
+      updatedComparisons += pending.size;
+    }
+    log.push({ ...selected, incoming: incoming.text, targetBefore: target?.text ?? null,
+      result: changed?.text ?? null, comparisons: changed ? pending.size : 0 });
+  }
+
+  function step(): PlayEngineView {
+    applyNext();
+    return snapshot();
+  }
+
+  function run(): PlayEngineView {
+    while (pending.size > 0) applyNext();
+    return snapshot();
+  }
+
+  return { snapshot, step, run };
 }

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import Button from "./components/Button";
 import Checkbox from "./components/Checkbox";
+import PlayProcess from "./PlayProcess";
 import {
   PLAY_DEFAULTS,
   generatePlay,
@@ -54,14 +55,15 @@ function Field({
 }
 
 function articleTitle(id: string): string {
-  if (id === "A") return "A (Source)";
-  return `${id} (other)`;
+  if (id === "A") return "A · źródło";
+  return `${id} · artykuł`;
 }
 
 export default function Playground({ hidden = false }: { hidden?: boolean }) {
   const [settings, setSettings] = useState<PlaySettings>(PLAY_DEFAULTS);
   const [world, setWorld] = useState<PlayWorld | null>(null);
   const [labeled, setLabeled] = useState(false);
+  const [generation, setGeneration] = useState(0);
   const nextId = nextArticleId(settings.docs.map((doc) => doc.id));
   const nMax = Math.max(2, settings.window - 1);
 
@@ -80,54 +82,69 @@ export default function Playground({ hidden = false }: { hidden?: boolean }) {
     <section className="panel wide playground" hidden={hidden}>
       <header className="play-heading">
         <h2>Playground symboliczny</h2>
-        <p>Fakty w artykułach, okna wewnątrz artykułu, zdania złożone z n faktów i dwie tabele podobieństw.</p>
       </header>
       <details className="play-help">
-        <summary>Wyjaśnienie procesu i decyzji D / F / A / R</summary>
+        <summary>Jak to działa?</summary>
         <div className="play-help-body">
           <ol className="play-process">
             <li>
-              <strong>Fakty.</strong> A jest źródłem (AF1, AF2, …). B, C i kolejne artykuły są na temat.
-              X jest szumem (XF1, …) i ma wpaść w Redundant, żeby dało się sprawdzić, czy śmieci zostają poza dokumentem wyjściowym.
+              <strong>Fakty.</strong> Każdy artykuł ma własną listę: AF1, AF2… dla A, BF1, BF2… dla B itd.
+              A jest źródłem, do którego dokładamy informacje. X zawiera fakty nie na temat.
             </li>
             <li>
-              <strong>Pierwsza tabela.</strong> Wiersze to fakty A, kolumny to fakty reszty.
-              Para A z artykułem na temat jest losowana z zakresu tego artykułu, bazowo od 1 do 0.
-              Para ze szumem jest losowana z zakresu szumu, bazowo od 0 do −1.
-              Wewnątrz jednego artykułu podobieństwo spada wraz z odległością indeksów: przy odległości 0 jest wartość „od”, na końcu listy wartość „do”.
-              Ten sam fakt ma wagę 1.
+              <strong>Podobieństwa faktów.</strong> Między artykułami losujemy wagi z ustawionych zakresów,
+              domyślnie 0-1 dla artykułów na temat i -1-0 dla szumu. Losowanie jest jednostajne.
+              W tym samym artykule waga maleje liniowo z odległością indeksów. Ten sam fakt ma wagę 1.
+              Raz ustalone wagi nie zmieniają się podczas scalania.
             </li>
             <li>
-              <strong>Okna.</strong> Okno ma zadaną długość i przesuwa się o jeden fakt.
-              Kończy się na ostatnim fakcie artykułu. Okno nie przechodzi do następnego artykułu.
-              Gdy faktów jest mniej niż okno, cały artykuł jest jednym oknem.
+              <strong>Wstrzyknięcie.</strong> Z zadanym prawdopodobieństwem kopiujemy fakt w losowe miejsce innego artykułu.
+              Oryginał zostaje. Fakty A mogą trafić do B, C itd., fakty pozostałych artykułów również do A,
+              a szum do każdego artykułu na temat. Wartość 0 wyłącza kopiowanie.
             </li>
             <li>
-              <strong>Zdania.</strong> Z każdego okna losujemy n faktów i składamy z nich zdanie, na przykład AF2 + AF5 + AF7.
-              n jest co najmniej 2 i co najwyżej długość okna minus 1. Przy zaznaczonym „losowo” n wpada w ten zakres przy każdym oknie.
+              <strong>Okna i zdania.</strong> Okno przesuwa się o jeden fakt i nie przekracza granicy artykułu.
+              Przy 20 faktach i oknie 10 mamy 11 okien: 1-10, 2-11, aż do 11-20.
+              Z każdego okna losujemy jedno zdanie, np. AF2 + AF5 + AF7.
+              Liczba wybranych faktów jest stała albo losowa, od 2 do długości ustawionego okna minus 1,
+              o ile w artykule jest wystarczająco dużo faktów. Krótszy artykuł tworzy jedno okno.
             </li>
             <li>
-              <strong>Wstrzyknięcie.</strong> Przy A prawdopodobieństwo mówi, czy fakt źródła trafia do każdego artykułu other.
-              Przy other, czy fakt tego artykułu trafia do A i do pozostałych other.
-              Przy szumie, czy fakt X trafia do A i do other. Kopia zostaje w macierzystym artykule i dokłada się do listy celu, więc okno może ją wylosować.
+              <strong>Dwie tabele.</strong> Pierwsza pokazuje wagi faktów A względem faktów pozostałych artykułów.
+              Druga porównuje gotowe zdania. W obu wiersze należą do źródła, a kolumny do pozostałych artykułów i szumu.
             </li>
             <li>
-              <strong>Druga tabela.</strong> Wiersze to zdania źródła, kolumny to zdania reszty artykułów, razem z szumem.
-              Średnia dodaje podobieństwa wszystkich par faktów i dzieli przez ich liczbę. Jedna mocna para ginie wtedy wśród słabych i zdanie spada do Add albo Redundant.
-              Najlepsze dopasowanie bierze, dla każdego faktu zdania z kolumny, tylko maksimum wobec zdania z wiersza i uśrednia te maksima. Wspólny fakt podbija wynik, a szum nadal go obniża.
+              <strong>Średnia albo Best-Match.</strong> Zwykła średnia uwzględnia wszystkie pary faktów:
+              zdanie z 3 faktami i zdanie z 4 faktami dają 12 par.
+              Best-Match dla każdego faktu zdania z kolumny wybiera największą wagę względem zdania z wiersza
+              i uśrednia te maksima. Te metody dają różne wyniki przy tych samych progach.
             </li>
             <li>
-              <strong>Etykiety.</strong> Przycisk nakłada na komórki drugiej tabeli D, F, A albo R. Wspólny koniec zakresu należy do wcześniejszej klasy: D, potem F, potem A, potem R.
+              <strong>Etykiety.</strong> D, F, A i R wynikają z zakresów ustawionych w formularzu.
+              Wspólna granica należy do wcześniejszej klasy: D, potem F, A i R.
+              D oznacza wysoki wynik podobieństwa, nie sprawdzenie identyczności faktów.
+            </li>
+            <li>
+              <strong>Scalanie.</strong> Dla każdego zdania przychodzącego wybieramy najlepsze dopasowanie do aktualnego źródła.
+              Kopiec ustala kolejność: najpierw D, potem F, Add i na końcu R. W tej samej klasie wygrywa większe podobieństwo.
+              D usuwa zdanie z kolejki, F łączy jego fakty ze zdaniem źródła, Add dopisuje osobne zdanie, a R odrzuca je.
+              Po fuzji mogą pojawić się nowe D, więc wracają na początek kolejki.
+            </li>
+            <li>
+              <strong>Aktualizacja.</strong> Po F lub Add liczymy ponownie tylko zmieniony albo nowy wiersz względem
+              pozostałych zdań. Reszta podobieństw zostaje zapamiętana. Po D i R źródło się nie zmienia.
+              W widoku procesu można przejść krok po kroku, cofnąć się lub wybrać operację z historii.
+              Nowe losowanie uruchamia przycisk Generuj; tabele pokazują stan początkowy.
             </li>
           </ol>
           <table className="grid summary">
             <caption>Funkcja decyzyjna</caption>
             <thead><tr><th>Podobieństwo</th><th>Decyzja</th></tr></thead>
             <tbody>
-              <tr><td>[{cut(settings.duplicateFrom)}; {cut(settings.duplicateTo)}]</td><td>D - duplicate</td></tr>
-              <tr><td>[{cut(settings.fusionFrom)}; {cut(settings.fusionTo)}]</td><td>F - fusion</td></tr>
-              <tr><td>[{cut(settings.addFrom)}; {cut(settings.addTo)}]</td><td>A - add</td></tr>
-              <tr><td>[{cut(settings.rejectFrom)}; {cut(settings.rejectTo)}]</td><td>R - redundant, nie na temat</td></tr>
+              <tr><td>[{cut(settings.duplicateFrom)}; {cut(settings.duplicateTo)}]</td><td>D - usuń jako duplikat</td></tr>
+              <tr><td>[{cut(settings.fusionFrom)}; {cut(settings.fusionTo)}]</td><td>F - połącz ze zdaniem źródła</td></tr>
+              <tr><td>[{cut(settings.addFrom)}; {cut(settings.addTo)}]</td><td>A - dodaj osobne zdanie</td></tr>
+              <tr><td>[{cut(settings.rejectFrom)}; {cut(settings.rejectTo)}]</td><td>R - odrzuć jako nie na temat</td></tr>
             </tbody>
           </table>
         </div>
@@ -135,15 +152,10 @@ export default function Playground({ hidden = false }: { hidden?: boolean }) {
       <section className="play-card" aria-labelledby="play-settings-title">
         <header className="play-heading">
           <h2 id="play-settings-title">1. Ustawienia</h2>
-          <p>Zmiany pól wchodzą po kolejnym Generuj.</p>
         </header>
         <fieldset className="play-fieldset">
           <legend>Dokumenty</legend>
-          <p>
-            A jest źródłem. B i kolejne artykuły są na temat. X jest szumem.
-            Zakres jest przedziałem losowania par między A i tym artykułem oraz spadkiem podobieństwa wewnątrz artykułu.
-            Bazowo artykuł na temat ma od 1 do 0, szum od 0 do −1. Prawdopodobieństwo wstrzyknięcia jest bazowo 0.
-          </p>
+          <p>A - źródło · B, C… - pozostałe artykuły · X - szum.</p>
           <div className="play-docs-form">
             {settings.docs.map((doc) => (
               <div className="play-doc-row" key={doc.id}>
@@ -152,7 +164,7 @@ export default function Playground({ hidden = false }: { hidden?: boolean }) {
                 <Field label="Podobieństwo od" step={0.01} min={-1} max={1} value={doc.simFrom} onChange={(simFrom) => patchDoc(doc.id, { simFrom })} />
                 <Field label="Podobieństwo do" step={0.01} min={-1} max={1} value={doc.simTo} onChange={(simTo) => patchDoc(doc.id, { simTo })} />
                 <Field
-                  label={doc.id === "A" ? "P wstrzyknięcia do other" : "P wstrzyknięcia"}
+                  label="P wstrzyknięcia"
                   step={0.01}
                   min={0}
                   max={1}
@@ -164,6 +176,13 @@ export default function Playground({ hidden = false }: { hidden?: boolean }) {
                 )}
               </div>
             ))}
+            <div className="play-doc-row">
+              <strong>X (szum)</strong>
+              <Field label="Liczba faktów" min={1} value={settings.noiseFacts} onChange={(noiseFacts) => patch({ noiseFacts })} />
+              <Field label="Podobieństwo od" step={0.01} min={-1} max={1} value={settings.noiseFrom} onChange={(noiseFrom) => patch({ noiseFrom })} />
+              <Field label="Podobieństwo do" step={0.01} min={-1} max={1} value={settings.noiseTo} onChange={(noiseTo) => patch({ noiseTo })} />
+              <Field label="P wstrzyknięcia" step={0.01} min={0} max={1} value={settings.noiseInject} onChange={(noiseInject) => patch({ noiseInject })} />
+            </div>
             <div className="play-actions">
               <Button
                 disabled={nextId === null}
@@ -175,18 +194,11 @@ export default function Playground({ hidden = false }: { hidden?: boolean }) {
                 + Dodaj artykuł
               </Button>
             </div>
-            <div className="play-doc-row">
-              <strong>X (szum)</strong>
-              <Field label="Liczba faktów" min={1} value={settings.noiseFacts} onChange={(noiseFacts) => patch({ noiseFacts })} />
-              <Field label="Podobieństwo losowane od" step={0.01} min={-1} max={1} value={settings.noiseFrom} onChange={(noiseFrom) => patch({ noiseFrom })} />
-              <Field label="do" step={0.01} min={-1} max={1} value={settings.noiseTo} onChange={(noiseTo) => patch({ noiseTo })} />
-              <Field label="P wstrzyknięcia" step={0.01} min={0} max={1} value={settings.noiseInject} onChange={(noiseInject) => patch({ noiseInject })} />
-            </div>
           </div>
         </fieldset>
         <fieldset className="play-fieldset">
           <legend>Okna i zdania</legend>
-          <p>Z każdego okna powstaje jedno zdanie. Przy odznaczonym „losowo” n jest stałe i nie większe niż wielkość okna minus 1.</p>
+          <p>Jedno zdanie na okno. Okna przesuwają się o jeden fakt i nie przekraczają granic artykułu.</p>
           <div className="play-fields">
             <Field label="Wielkość okna" min={3} value={settings.window} onChange={(window) => patch({ window: Math.max(3, window) })} />
             <Checkbox checked={settings.randomN} label="n faktów losowo" onChange={() => patch({ randomN: !settings.randomN })} />
@@ -202,19 +214,19 @@ export default function Playground({ hidden = false }: { hidden?: boolean }) {
           </div>
         </fieldset>
         <fieldset className="play-fieldset">
-          <legend>Druga tabela</legend>
+          <legend>Podobieństwo zdań</legend>
           <p>
-            Średnia bierze każdą parę faktów między zdaniami. Najlepsze dopasowanie zostawia mniej par: po jednym maksimum na fakt zdania z kolumny.
+            Domyślnie: średnia wszystkich par faktów. Best-Match: średnia najlepszych dopasowań dla faktów zdania przychodzącego.
           </p>
           <Checkbox
             checked={settings.bestMatch}
-            label="Najlepsze dopasowanie zamiast średniej wszystkich par"
+            label="Użyj Best-Match"
             onChange={() => patch({ bestMatch: !settings.bestMatch })}
           />
         </fieldset>
         <fieldset className="play-fieldset">
           <legend>Zakresy decyzji</legend>
-          <p>Bazowo duplikat 0,9–1, fuzja 0,5–0,9, add 0,1–0,5, redundant −1–0,1. Gdy zakresy nachodzą na siebie, wygrywa wcześniejsza: D, potem F, potem A, potem R. Liczba poza wszystkimi zakresami jest R. Jeśli od jest większe niż do, Generuj zamienia końce.</p>
+          <p>Przy wspólnej granicy lub nakładaniu zakresów pierwszeństwo ma D - F - A - R. Wynik poza zakresami to R.</p>
           <div className="play-ranges">
             {DECISION_RANGES.map((range) => (
               <div className="play-range" key={range.label}>
@@ -245,22 +257,23 @@ export default function Playground({ hidden = false }: { hidden?: boolean }) {
             setSettings(next.settings);
             setWorld(next);
             setLabeled(false);
+            setGeneration(current => current + 1);
           }}>Generuj</Button>
         </div>
       </section>
       {world ? (
         <section className="play-card" aria-labelledby="play-tables-title">
           <header className="play-heading">
-            <h2 id="play-tables-title">2. Tabele</h2>
+            <h2 id="play-tables-title">2. Podobieństwa</h2>
             <p>
               {world.bestMatch
-                ? "Druga tabela jest ze średniej najlepszych dopasowań."
-                : "Druga tabela jest ze średniej wszystkich par faktów."}
+                ? "Zdania: Best-Match. Dane początkowe, przed scalaniem."
+                : "Zdania: średnia wszystkich par faktów. Dane początkowe, przed scalaniem."}
             </p>
           </header>
           <div className="play-scroll">
             <table className="grid summary play-similarity">
-              <caption>Fakty. Y to A, X to reszta artykułów.</caption>
+              <caption>Fakty - wiersze: źródło, kolumny: pozostałe artykuły</caption>
               <thead>
                 <tr>
                   <th>Y / X</th>
@@ -279,12 +292,9 @@ export default function Playground({ hidden = false }: { hidden?: boolean }) {
               </tbody>
             </table>
           </div>
-          <div className="play-actions">
-            <Button onClick={() => setLabeled(true)}>Etykiety</Button>
-          </div>
           <div className="play-scroll">
             <table className="grid summary play-similarity">
-              <caption>Zdania. Y to zdania źródła, X to zdania reszty artykułów.</caption>
+              <caption>Zdania - wiersze: źródło, kolumny: pozostałe artykuły</caption>
               <thead>
                 <tr>
                   <th>Y / X</th>
@@ -306,8 +316,12 @@ export default function Playground({ hidden = false }: { hidden?: boolean }) {
               </tbody>
             </table>
           </div>
+          <div className="play-actions">
+            <Button onClick={() => setLabeled(!labeled)}>{labeled ? "Ukryj etykiety" : "Pokaż etykiety D / F / A / R"}</Button>
+          </div>
         </section>
       ) : <p className="play-empty">Ustaw parametry i kliknij Generuj.</p>}
+      {world ? <PlayProcess key={generation} world={world} /> : null}
     </section>
   );
 }
