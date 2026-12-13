@@ -1,62 +1,24 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import Button from "./components/Button";
-import Checkbox from "./components/Checkbox";
 import PlayProcess from "./PlayProcess";
+import PlaySettingsForm from "./PlaySettingsForm";
 import {
   PLAY_DEFAULTS,
+  alignmentOf,
+  assessPlay,
   generatePlay,
   labelSimilarity,
-  nextArticleId,
-  type DocSetup,
+  rescorePlay,
+  type FactLink,
+  type PlayLabel,
+  type PlayAssessment,
   type PlaySettings,
   type PlayWorld,
 } from "./playgroundModel";
 
-const DECISION_RANGES: { label: string; from: keyof PlaySettings; to: keyof PlaySettings }[] = [
-  { label: "Duplikat D", from: "duplicateFrom", to: "duplicateTo" },
-  { label: "Fuzja F", from: "fusionFrom", to: "fusionTo" },
-  { label: "Add A", from: "addFrom", to: "addTo" },
-  { label: "Redundant R", from: "rejectFrom", to: "rejectTo" },
-];
-
 function cut(value: number): string {
   const text = Number.isInteger(value) ? value.toFixed(0) : String(value);
   return text.replace("-", "−");
-}
-
-function Field({
-  label,
-  value,
-  step = 1,
-  min,
-  max,
-  onChange,
-}: {
-  label: string;
-  value: number;
-  step?: number;
-  min?: number;
-  max?: number;
-  onChange: (value: number) => void;
-}) {
-  return (
-    <label className="play-field">
-      <span>{label}</span>
-      <input
-        type="number"
-        step={step}
-        min={min}
-        max={max}
-        value={Number.isFinite(value) ? value : 0}
-        onChange={(event) => onChange(event.target.value === "" ? 0 : Number(event.target.value))}
-      />
-    </label>
-  );
-}
-
-function articleTitle(id: string): string {
-  if (id === "A") return "A · źródło";
-  return `${id} · artykuł`;
 }
 
 export default function Playground({ hidden = false }: { hidden?: boolean }) {
@@ -64,18 +26,13 @@ export default function Playground({ hidden = false }: { hidden?: boolean }) {
   const [world, setWorld] = useState<PlayWorld | null>(null);
   const [labeled, setLabeled] = useState(false);
   const [generation, setGeneration] = useState(0);
-  const nextId = nextArticleId(settings.docs.map((doc) => doc.id));
-  const nMax = Math.max(2, settings.window - 1);
 
-  function patch(partial: Partial<PlaySettings>) {
-    setSettings((current) => ({ ...current, ...partial }));
-  }
-
-  function patchDoc(id: string, partial: Partial<DocSetup>) {
-    setSettings((current) => ({
-      ...current,
-      docs: current.docs.map((doc) => (doc.id === id ? { ...doc, ...partial } : doc)),
-    }));
+  function applySettings(next: PlaySettings) {
+    if (next.scoreMode !== settings.scoreMode) {
+      setWorld((current) => (current ? rescorePlay(current, next.scoreMode) : current));
+      setGeneration((current) => current + 1);
+    }
+    setSettings(next);
   }
 
   return (
@@ -114,10 +71,11 @@ export default function Playground({ hidden = false }: { hidden?: boolean }) {
               Druga porównuje gotowe zdania. W obu wiersze należą do źródła, a kolumny do pozostałych artykułów i szumu.
             </li>
             <li>
-              <strong>Średnia albo Best-Match.</strong> Zwykła średnia uwzględnia wszystkie pary faktów:
-              zdanie z 3 faktami i zdanie z 4 faktami dają 12 par.
-              Best-Match dla każdego faktu zdania z kolumny wybiera największą wagę względem zdania z wiersza
-              i uśrednia te maksima. Te metody dają różne wyniki przy tych samych progach.
+              <strong>Jak zdanie dostaje jedną liczbę.</strong> Wszystkie pary to średnia każdej kombinacji faktów.
+              Tę samą liczbę daje średnia po wszystkich permutacjach dopasowań.
+              Best-Match dla każdego faktu przychodzącego bierze tylko maksimum i te maksima uśrednia.
+              Ten sam fakt źródła może wygrać kilka razy, więc jedno trafienie podbija całe zdanie, często aż do D.
+              Skojarzenie zostawia najlepszą permutację, w której każdy fakt pada co najwyżej raz.
             </li>
             <li>
               <strong>Etykiety.</strong> D, F, A i R wynikają z zakresów ustawionych w formularzu.
@@ -127,7 +85,7 @@ export default function Playground({ hidden = false }: { hidden?: boolean }) {
             <li>
               <strong>Scalanie.</strong> Dla każdego zdania przychodzącego wybieramy najlepsze dopasowanie do aktualnego źródła.
               Kopiec ustala kolejność: najpierw D, potem F, Add i na końcu R. W tej samej klasie wygrywa większe podobieństwo.
-              D usuwa zdanie z kolejki, F łączy jego fakty ze zdaniem źródła, Add dopisuje osobne zdanie, a R odrzuca je.
+              D usuwa zdanie z kolejki, F łączy jego fakty ze zdaniem źródła, Add wstawia osobne zdanie zaraz za zdaniem, z którym zostało połączone, a R odrzuca je.
               Po fuzji mogą pojawić się nowe D, więc wracają na początek kolejki.
             </li>
             <li>
@@ -153,104 +111,11 @@ export default function Playground({ hidden = false }: { hidden?: boolean }) {
         <header className="play-heading">
           <h2 id="play-settings-title">1. Ustawienia</h2>
         </header>
-        <fieldset className="play-fieldset">
-          <legend>Dokumenty</legend>
-          <p>A - źródło · B, C… - pozostałe artykuły · X - szum.</p>
-          <div className="play-docs-form">
-            {settings.docs.map((doc) => (
-              <div className="play-doc-row" key={doc.id}>
-                <strong>{articleTitle(doc.id)}</strong>
-                <Field label="Liczba faktów" min={1} value={doc.facts} onChange={(facts) => patchDoc(doc.id, { facts })} />
-                <Field label="Podobieństwo od" step={0.01} min={-1} max={1} value={doc.simFrom} onChange={(simFrom) => patchDoc(doc.id, { simFrom })} />
-                <Field label="Podobieństwo do" step={0.01} min={-1} max={1} value={doc.simTo} onChange={(simTo) => patchDoc(doc.id, { simTo })} />
-                <Field
-                  label="P wstrzyknięcia"
-                  step={0.01}
-                  min={0}
-                  max={1}
-                  value={doc.inject}
-                  onChange={(inject) => patchDoc(doc.id, { inject })}
-                />
-                {doc.id === "A" || doc.id === "B" ? <span /> : (
-                  <Button onClick={() => patch({ docs: settings.docs.filter((item) => item.id !== doc.id) })}>Usuń</Button>
-                )}
-              </div>
-            ))}
-            <div className="play-doc-row">
-              <strong>X (szum)</strong>
-              <Field label="Liczba faktów" min={1} value={settings.noiseFacts} onChange={(noiseFacts) => patch({ noiseFacts })} />
-              <Field label="Podobieństwo od" step={0.01} min={-1} max={1} value={settings.noiseFrom} onChange={(noiseFrom) => patch({ noiseFrom })} />
-              <Field label="Podobieństwo do" step={0.01} min={-1} max={1} value={settings.noiseTo} onChange={(noiseTo) => patch({ noiseTo })} />
-              <Field label="P wstrzyknięcia" step={0.01} min={0} max={1} value={settings.noiseInject} onChange={(noiseInject) => patch({ noiseInject })} />
-            </div>
-            <div className="play-actions">
-              <Button
-                disabled={nextId === null}
-                onClick={() => {
-                  if (!nextId) return;
-                  patch({ docs: [...settings.docs, { id: nextId, facts: 20, simFrom: 1, simTo: 0, inject: 0 }] });
-                }}
-              >
-                + Dodaj artykuł
-              </Button>
-            </div>
-          </div>
-        </fieldset>
-        <fieldset className="play-fieldset">
-          <legend>Okna i zdania</legend>
-          <p>Jedno zdanie na okno. Okna przesuwają się o jeden fakt i nie przekraczają granic artykułu.</p>
-          <div className="play-fields">
-            <Field label="Wielkość okna" min={3} value={settings.window} onChange={(window) => patch({ window: Math.max(3, window) })} />
-            <Checkbox checked={settings.randomN} label="n faktów losowo" onChange={() => patch({ randomN: !settings.randomN })} />
-            {settings.randomN ? null : (
-              <Field
-                label="n faktów na zdanie"
-                min={2}
-                max={nMax}
-                value={settings.factsPerSentence}
-                onChange={(factsPerSentence) => patch({ factsPerSentence })}
-              />
-            )}
-          </div>
-        </fieldset>
-        <fieldset className="play-fieldset">
-          <legend>Podobieństwo zdań</legend>
-          <p>
-            Domyślnie: średnia wszystkich par faktów. Best-Match: średnia najlepszych dopasowań dla faktów zdania przychodzącego.
-          </p>
-          <Checkbox
-            checked={settings.bestMatch}
-            label="Użyj Best-Match"
-            onChange={() => patch({ bestMatch: !settings.bestMatch })}
-          />
-        </fieldset>
-        <fieldset className="play-fieldset">
-          <legend>Zakresy decyzji</legend>
-          <p>Przy wspólnej granicy lub nakładaniu zakresów pierwszeństwo ma D - F - A - R. Wynik poza zakresami to R.</p>
-          <div className="play-ranges">
-            {DECISION_RANGES.map((range) => (
-              <div className="play-range" key={range.label}>
-                <span>{range.label}</span>
-                <Field
-                  label="od"
-                  step={0.01}
-                  min={-1}
-                  max={1}
-                  value={settings[range.from] as number}
-                  onChange={(value) => patch({ [range.from]: value })}
-                />
-                <Field
-                  label="do"
-                  step={0.01}
-                  min={-1}
-                  max={1}
-                  value={settings[range.to] as number}
-                  onChange={(value) => patch({ [range.to]: value })}
-                />
-              </div>
-            ))}
-          </div>
-        </fieldset>
+        <PlaySettingsForm
+          settings={settings}
+          onChange={applySettings}
+          scoreNote="Zmiana sposobu przelicza już wylosowane zdania i nie losuje świata od nowa."
+        />
         <div className="play-actions">
           <Button className="play-generate" onClick={() => {
             const next = generatePlay(settings);
@@ -265,12 +130,8 @@ export default function Playground({ hidden = false }: { hidden?: boolean }) {
         <section className="play-card" aria-labelledby="play-tables-title">
           <header className="play-heading">
             <h2 id="play-tables-title">2. Podobieństwa</h2>
-            <p>
-              {world.bestMatch
-                ? "Zdania: Best-Match. Dane początkowe, przed scalaniem."
-                : "Zdania: średnia wszystkich par faktów. Dane początkowe, przed scalaniem."}
-            </p>
           </header>
+          <SentenceCatalog world={world} />
           <div className="play-scroll">
             <table className="grid summary play-similarity">
               <caption>Fakty - wiersze: źródło, kolumny: pozostałe artykuły</caption>
@@ -322,6 +183,146 @@ export default function Playground({ hidden = false }: { hidden?: boolean }) {
         </section>
       ) : <p className="play-empty">Ustaw parametry i kliknij Generuj.</p>}
       {world ? <PlayProcess key={generation} world={world} /> : null}
+      {world ? <DocumentAssessment world={world} /> : null}
+    </section>
+  );
+}
+
+function AlignmentText({ links }: { links: FactLink[] }) {
+  if (links.length === 0) return <span className="play-muted">każda para</span>;
+  const counts = new Map<string, number>();
+  for (const link of links) counts.set(link.source, (counts.get(link.source) ?? 0) + 1);
+  return links.map((link, index) => (
+    <span key={`${link.incoming}-${index}`}>
+      {index > 0 ? ", " : null}
+      {link.incoming}
+      {" → "}
+      {(counts.get(link.source) ?? 0) > 1 ? <strong className="play-reused">{link.source}</strong> : link.source}
+    </span>
+  ));
+}
+
+function SentenceCatalog({ world }: { world: PlayWorld }) {
+  const calls = world.columnSentences.map((sentence, column) => {
+    let rowIndex = 0;
+    for (let row = 1; row < world.rowSentences.length; row += 1) {
+      const sim = world.sentenceMatrix[row][column];
+      const best = world.sentenceMatrix[rowIndex][column];
+      if (sim > best || (sim === best && world.rowSentences[row].id.localeCompare(world.rowSentences[rowIndex].id) < 0)) {
+        rowIndex = row;
+      }
+    }
+    const target = world.rowSentences[rowIndex];
+    const sim = target ? world.sentenceMatrix[rowIndex][column] : 0;
+    return {
+      sentence,
+      target,
+      sim,
+      label: (target ? labelSimilarity(sim, world.settings) : "R") as PlayLabel,
+      links: target ? alignmentOf(world, target, sentence) : [],
+    };
+  });
+  const counts: Record<PlayLabel, number> = { D: 0, F: 0, A: 0, R: 0 };
+  for (const call of calls) counts[call.label] += 1;
+
+  return (
+    <div className="play-catalog">
+      <h3>Jak wyglądają zdania</h3>
+      <p className="play-status">
+        Przychodzące: D {counts.D} · F {counts.F} · A {counts.A} · R {counts.R}
+        {world.scoreMode === "best" ? <span> pogrubiony fakt źródła wygrał więcej niż raz</span> : null}
+      </p>
+      <h4>Źródło</h4>
+      <ul className="play-sentence-list">
+        {world.rowSentences.map((sentence) => (
+          <li key={sentence.id}>
+            <strong>{sentence.id}</strong>
+            <span>{sentence.text}</span>
+          </li>
+        ))}
+      </ul>
+      <div className="play-scroll">
+        <table className="grid summary play-sentences">
+          <caption>Pozostałe artykuły i ich najlepsze zdanie źródła</caption>
+          <thead>
+            <tr>
+              <th>Zdanie</th>
+              <th>Fakty</th>
+              <th>Źródło</th>
+              <th>Wynik</th>
+              <th>Dopasowanie faktów</th>
+            </tr>
+          </thead>
+          <tbody>
+            {calls.map((call) => (
+              <tr key={call.sentence.id}>
+                <th>{call.sentence.id}</th>
+                <td>{call.sentence.text}</td>
+                <td>{call.target ? `${call.target.id}: ${call.target.text}` : "—"}</td>
+                <td>{call.label} {call.sim.toFixed(2).replace("-", "−")}</td>
+                <td><AlignmentText links={call.links} /></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+function assessLine(ok: boolean, title: string, detail: string) {
+  return (
+    <li key={title}>
+      <b>{ok ? "tak" : "nie"}</b>
+      <span>
+        {title}. {detail}
+      </span>
+    </li>
+  );
+}
+
+function DocumentAssessment({ world }: { world: PlayWorld }) {
+  const report: PlayAssessment = useMemo(() => assessPlay(world), [world]);
+  const novel = report.kept.length + report.missing.length;
+  return (
+    <section className="play-card" aria-labelledby="play-assess-title">
+      <header className="play-heading">
+        <h2 id="play-assess-title">4. Ocena dokumentu</h2>
+        <p>
+          Po całym scalaniu. Nowy fakt pochodzi z innego artykułu i nie było go w źródle.
+          Duplikat to dodane zdanie, które zawiera fakt już obecny w źródle.
+          Szum to fakt X. Podzbiór to zdanie, którego wszystkie fakty siedzą w innym zdaniu.
+        </p>
+      </header>
+      <p className="play-status">{report.success ? "Wszystkie cztery warunki spełnione" : "Któryś warunek nie zaszedł"}</p>
+      <ul className="play-assess">
+        {assessLine(
+          report.missing.length === 0,
+          "Nowe fakty zostały",
+          novel === 0 ? "nie było nowych faktów" : report.missing.length === 0
+            ? `${report.kept.length} z ${novel}`
+            : `${report.kept.length} z ${novel}, brakuje ${report.missing.join(", ")}`,
+        )}
+        {assessLine(
+          report.copied.length === 0,
+          "Duplikaty się nie skopiowały",
+          report.copied.length === 0
+            ? "żadne dodane zdanie nie powtarza faktu źródła"
+            : report.copied.map((item) => `${item.id} (${item.facts.join(", ")})`).join("; "),
+        )}
+        {assessLine(
+          report.noise.length === 0,
+          "Szum odpadł",
+          report.noise.length === 0 ? "w dokumencie nie ma faktów X" : `zostało ${report.noise.join(", ")}`,
+        )}
+        {assessLine(
+          report.redundant.length === 0,
+          "Żadne zdanie nie jest podzbiorem innego",
+          report.redundant.length === 0
+            ? "zbiory faktów są niezależne"
+            : report.redundant.map((item) => `${item.id} ⊂ ${item.inside}`).join(", "),
+        )}
+      </ul>
     </section>
   );
 }

@@ -34,6 +34,17 @@ def _model(payload: dict) -> str | None:
 
 
 class Handler(BaseHTTPRequestHandler):
+    def _write_bytes(self, body: bytes, content_type: str, filename: str) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.end_headers()
+        self.wfile.write(body)
+
     def _write_json(self, payload: dict, status_code: int = 200) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status_code)
@@ -93,6 +104,12 @@ class Handler(BaseHTTPRequestHandler):
                         )
                     }
                 )
+                return
+            if self.path == "/api/benchmark-report":
+                from report import save_benchmark_report
+
+                path = save_benchmark_report(payload)
+                self._write_bytes(path.read_bytes(), "application/pdf", path.name)
                 return
             if self.path == "/api/report":
                 from report import save_report

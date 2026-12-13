@@ -4,10 +4,11 @@ import Analyze from "./Analyze";
 import Dataset from "./Dataset";
 import Fusion from "./Fusion";
 import Import from "./Import";
+import PlayBenchmark from "./PlayBenchmark";
 import Playground from "./Playground";
 import Research from "./Research";
 
-type Page = "dataset" | "import" | "analyze" | "fusion" | "research" | "playground";
+type Page = "dataset" | "import" | "analyze" | "fusion" | "research" | "playground" | "benchmark";
 type Source = "dataset" | "import";
 
 const PAGES: { id: Page; label: ReactNode; menu?: { id: Source; label: string }[] }[] = [
@@ -32,6 +33,7 @@ const PAGES: { id: Page; label: ReactNode; menu?: { id: Source; label: string }[
   { id: "fusion", label: "Fuzja" },
   { id: "research", label: "Badania" },
   { id: "playground", label: "Playground" },
+  { id: "benchmark", label: "Benchmark" },
 ];
 
 export default function App() {
@@ -56,6 +58,7 @@ export default function App() {
       <Fusion hidden={page !== "fusion"} />
       {page === "research" && <Research />}
       <Playground hidden={page !== "playground"} />
+      <PlayBenchmark hidden={page !== "benchmark"} />
     </div>
   );
 }
