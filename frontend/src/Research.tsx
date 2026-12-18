@@ -1,5 +1,6 @@
 ﻿import { useLayoutEffect, useRef, useState, type ComponentType } from "react";
 import ContextWeight from "./ContextWeight";
+import SentenceDistanceResearch from "./SentenceDistanceResearch";
 import ModelComparisonResearch from "./ModelComparisonResearch";
 
 // Add each study here with its own report component.
@@ -9,6 +10,12 @@ const studies: {
   description: string;
   Report: ComponentType;
 }[] = [
+  {
+    id: "sentence-distance",
+    title: "Podobieństwo a odległość zdań",
+    description: "DiverseSumm: podobieństwo sąsiadów i dalszych zdań w wielu artykułach, z kontrolą losowej kolejności.",
+    Report: SentenceDistanceResearch,
+  },
   {
     id: "model-comparison",
     title: "Porównanie modeli i analiza błędów",

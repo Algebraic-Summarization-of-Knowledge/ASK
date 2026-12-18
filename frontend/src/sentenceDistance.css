@@ -1,0 +1,45 @@
+.sentence-distance-study { display: grid; gap: 30px; width: 100%; min-width: 0; text-align: left; }
+.sentence-distance-study .research-section { padding-top: 24px; border-top: 1px solid #ddd; }
+.distance-summary { display: flex; flex-wrap: wrap; gap: 18px 34px; margin: 4px 0 0; }
+.distance-summary dt { font-size: 12px; color: #555; }
+.distance-summary dd { margin: 4px 0 0; font-size: 23px; font-variant-numeric: tabular-nums; }
+.distance-figure { margin: 0; min-width: 0; }
+.distance-figure img { display: block; width: 100%; height: auto; }
+.distance-figure figcaption { font-size: 13px; color: #555; margin-top: 10px; }
+.distance-selector { display: grid; gap: 10px; max-width: 560px; }
+.distance-selector input { width: 100%; accent-color: #254b70; }
+.distance-examples { display: grid; gap: 16px; }
+.distance-pair { padding: 14px 16px; border: 1px solid #ddd; min-width: 0; }
+.distance-pair h4 { margin: 0 0 12px; font-size: 14px; }
+.distance-pair dl { display: grid; gap: 12px; margin: 0; }
+.distance-pair dl > div { display: grid; grid-template-columns: 3rem minmax(0, 1fr); gap: 10px; }
+.distance-pair dt { color: #666; }
+.distance-pair dd { margin: 0; }
+.distance-details { min-width: 0; }
+.distance-details summary { font-weight: 600; cursor: pointer; }
+.distance-details > :not(summary) { margin-top: 14px; }
+.distance-details summary:focus-visible { outline: 2px solid #254b70; outline-offset: 4px; }
+.distance-details code { overflow-wrap: anywhere; }
+.distance-details pre { white-space: pre-wrap; }
+.distance-sentences { margin-bottom: 0; padding-left: 32px; }
+.distance-sentences li { padding: 6px 0; }
+.sentence-distance-study td { font-variant-numeric: tabular-nums; }
+@media (max-width: 600px) {
+  .distance-summary { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .distance-pair { padding: 12px; }
+  .distance-pair dl > div { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+}
+
+.distance-article-selector { display: grid; gap: 8px; max-width: 100%; }
+.distance-article-selector select, .distance-selector select { width: 100%; max-width: 100%; min-width: 0; padding: 10px; font: inherit; }
+.distance-article-details { display: grid; gap: 18px; margin-top: 20px; min-width: 0; }
+.distance-article-details > h4 { font-size: 17px; margin: 0; }
+.distance-figure svg { display: block; width: 100%; height: auto; }
+
+.distance-interactive-chart { position: relative; min-width: 0; }
+.distance-interactive-chart svg { touch-action: pan-y; }
+.distance-interactive-chart svg:focus-visible { outline: 2px solid #254b70; outline-offset: 3px; }
+.distance-chart-tooltip { position: absolute; top: 34px; display: grid; gap: 5px; width: 228px; max-width: calc(100% - 16px); box-sizing: border-box; padding: 11px 13px; border: 1px solid #bcc9d5; border-radius: 4px; background: #fff; box-shadow: 0 3px 12px #0002; color: #172b3d; font-size: 13px; line-height: 1.4; pointer-events: none; font-variant-numeric: tabular-nums; z-index: 1; text-align: left; }
+
+.distance-interactive-chart svg { font-family: Arial, sans-serif; }
+.distance-interactive-chart svg circle { fill: #254b70; cursor: crosshair; }
