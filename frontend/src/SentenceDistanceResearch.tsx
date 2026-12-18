@@ -170,16 +170,6 @@ export default function SentenceDistanceResearch() {
         {error ? <p role="alert">{error}</p> : loaded?.id === effectiveId
           ? <ArticleDetails key={loaded.id} report={loaded} /> : <p role="status">Wczytywanie artykułu...</p>}
       </section>
-      <section className="research-section">
-        <h3>Co z tego wynika dla generatora</h3>
-        <p>Porównanie z tasowaniem sprawdza, czy sąsiedztwo wiąże się z większym podobieństwem.
-          Nie wybiera jeszcze funkcji zaniku. Następny krok to porównanie modelu stałego, liniowego i wykładniczego
-          na osobnych grupach tematycznych do dopasowania i oceny.</p>
-        <p>To analiza eksploracyjna. Pary współdzielą zdania, więc nie traktujemy ich jako niezależnych obserwacji.
-          Wynik zależy od segmentacji, modelu, powtarzanych nazw i struktury sekcji, którą globalne tasowanie również usuwa.
-          Zdanie może zawierać kilka faktów; wysoki cosinus nie oznacza identycznej informacji ani braku sprzeczności.
-          Nie ustalamy na tej podstawie progów D/F/Add/R.</p>
-      </section>
       <details className="distance-details"><summary>Wyniki dla wszystkich artykułów</summary>
         <div className="research-table-scroll" tabIndex={0} role="region" aria-label="Wyniki artykułów DiverseSumm">
           <table className="grid research-results-table"><thead><tr><th>Artykuł</th><th>Zdania</th><th>Sąsiedzi</th><th>Losowa kolejność: oczekiwana średnia</th><th>Różnica</th></tr></thead>
