@@ -3,17 +3,21 @@ import Button from "./components/Button";
 import PlayProcess from "./PlayProcess";
 import PlaySettingsForm from "./PlaySettingsForm";
 import {
-  PLAY_DEFAULTS,
+  CLASS_PLAY_DEFAULTS,
   alignmentOf,
   assessPlay,
+  intraClass,
   generatePlay,
   labelSimilarity,
+  pictureOf,
   rescorePlay,
+  runClassExperiments,
   type FactLink,
   type PlayLabel,
   type PlayAssessment,
   type PlaySettings,
   type PlayWorld,
+  type TargetPicture,
 } from "./playgroundModel";
 
 function cut(value: number): string {
@@ -22,10 +26,49 @@ function cut(value: number): string {
 }
 
 export default function Playground({ hidden = false }: { hidden?: boolean }) {
-  const [settings, setSettings] = useState<PlaySettings>(PLAY_DEFAULTS);
+  const [settings, setSettings] = useState<PlaySettings>(CLASS_PLAY_DEFAULTS);
   const [world, setWorld] = useState<PlayWorld | null>(null);
   const [labeled, setLabeled] = useState(false);
   const [generation, setGeneration] = useState(0);
+  const [repeats, setRepeats] = useState(100);
+  const [repeatNote, setRepeatNote] = useState("");
+  const [repeatMeans, setRepeatMeans] = useState<{ label: string; value: string }[]>([]);
+  const [repeatBusy, setRepeatBusy] = useState(false);
+
+  async function repeatExperiment() {
+    const count = Math.max(1, Math.min(200, Math.round(repeats) || 1));
+    setRepeatBusy(true);
+    setRepeatMeans([]);
+    setRepeatNote(`Liczenie ${count} dokumentów…`);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    const report = runClassExperiments(settings, count);
+    setRepeatMeans(report.means);
+    setRepeatNote("Zapisuję PDF…");
+    try {
+      const response = await fetch("/api/class-benchmark-report", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(report),
+      });
+      if (!response.ok || !response.headers.get("content-type")?.includes("pdf")) {
+        const data = await response.json().catch(() => ({}));
+        setRepeatNote(typeof data.error === "string" ? data.error : "Średnie są policzone. PDF nie został zapisany.");
+        setRepeatBusy(false);
+        return;
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "ask-klasy.pdf";
+      link.click();
+      URL.revokeObjectURL(url);
+      setRepeatNote("PDF pobrany. Kopia jest w reports/benchmark.");
+    } catch {
+      setRepeatNote("Średnie są policzone. Brak połączenia z API, PDF nie został zapisany.");
+    }
+    setRepeatBusy(false);
+  }
 
   function applySettings(next: PlaySettings) {
     if (next.scoreMode !== settings.scoreMode) {
@@ -45,30 +88,27 @@ export default function Playground({ hidden = false }: { hidden?: boolean }) {
         <div className="play-help-body">
           <ol className="play-process">
             <li>
-              <strong>Fakty.</strong> Każdy artykuł ma własną listę: AF1, AF2… dla A, BF1, BF2… dla B itd.
-              A jest źródłem, do którego dokładamy informacje. X zawiera fakty nie na temat.
+              <strong>Klasy.</strong> A to fakty pozytywne (AF1, AF2…), źródło artykułu. B to fakty neutralne (BF1…).
+              −A to negacja A (XF1…). A ma zostać w artykule, B lepiej pominąć, −A ma zniknąć.
             </li>
             <li>
-              <strong>Podobieństwa faktów.</strong> Między artykułami losujemy wagi z ustawionych zakresów,
-              domyślnie 0-1 dla artykułów na temat i -1-0 dla szumu. Losowanie jest jednostajne.
-              W tym samym artykule waga maleje liniowo z odległością indeksów. Ten sam fakt ma wagę 1.
-              Raz ustalone wagi nie zmieniają się podczas scalania.
+              <strong>Podobieństwa faktów.</strong> W klasie A i B albo działa lambda,
+              „do” + („od” − „do”) · e^(−λ|i−j|), albo średnia z badań DiverseSumm.
+              Klasa −A dostaje tę wagę ze znakiem minus, także w parze z faktem A o tym samym numerze.
+              Pary A z B losujemy z zakresu B, pary B z −A z zakresu −A.
+              Ten sam fakt ma wagę 1. Raz ustalone wagi nie zmieniają się podczas scalania.
             </li>
             <li>
-              <strong>Wstrzyknięcie.</strong> Z zadanym prawdopodobieństwem kopiujemy fakt w losowe miejsce innego artykułu.
-              Oryginał zostaje. Fakty A mogą trafić do B, C itd., fakty pozostałych artykułów również do A,
-              a szum do każdego artykułu na temat. Wartość 0 wyłącza kopiowanie.
+              <strong>Okna i zdania.</strong> Okno przesuwa się o ustawiony krok. Krok 1 i okno 10 dają zakresy 0–9, 1–10, 2–11.
+              Okno nie wychodzi poza klasę.
+              Z każdego okna powstaje jedno zdanie. Przy włączonym losowaniu ma od 1 do n faktów, więc zdania mają różne długości.
+              Bez losowania każde zdanie ma dokładnie n faktów, o ile tyle mieści się w oknie.
+              Bez powtórzeń każdy fakt jest w zdaniu co najwyżej raz. Z powtórzeniami ten sam fakt może wejść kilka razy.
+              Krótsza klasa tworzy jedno okno.
             </li>
             <li>
-              <strong>Okna i zdania.</strong> Okno przesuwa się o jeden fakt i nie przekracza granicy artykułu.
-              Przy 20 faktach i oknie 10 mamy 11 okien: 1-10, 2-11, aż do 11-20.
-              Z każdego okna losujemy jedno zdanie, np. AF2 + AF5 + AF7.
-              Liczba wybranych faktów jest stała albo losowa, od 2 do długości ustawionego okna minus 1,
-              o ile w artykule jest wystarczająco dużo faktów. Krótszy artykuł tworzy jedno okno.
-            </li>
-            <li>
-              <strong>Dwie tabele.</strong> Pierwsza pokazuje wagi faktów A względem faktów pozostałych artykułów.
-              Druga porównuje gotowe zdania. W obu wiersze należą do źródła, a kolumny do pozostałych artykułów i szumu.
+              <strong>Dwie tabele.</strong> Pierwsza pokazuje wagi faktów A względem faktów B i −A.
+              Druga porównuje gotowe zdania. W obu wiersze należą do klasy A, a kolumny do klasy B i klasy −A.
             </li>
             <li>
               <strong>Jak zdanie dostaje jedną liczbę.</strong> Wszystkie pary to średnia każdej kombinacji faktów.
@@ -115,6 +155,7 @@ export default function Playground({ hidden = false }: { hidden?: boolean }) {
           settings={settings}
           onChange={applySettings}
           scoreNote="Zmiana sposobu przelicza już wylosowane zdania i nie losuje świata od nowa."
+          variant="classes"
         />
         <div className="play-actions">
           <Button className="play-generate" onClick={() => {
@@ -125,6 +166,39 @@ export default function Playground({ hidden = false }: { hidden?: boolean }) {
             setGeneration(current => current + 1);
           }}>Generuj</Button>
         </div>
+        <section className="play-repeat" aria-labelledby="play-repeat-title">
+          <div className="play-repeat-head">
+            <h3 id="play-repeat-title">Powtórzenie eksperymentu</h3>
+            <p>
+              Te same ustawienia, osobno na każdym dokumencie. Przycisk Generuj nie jest potrzebny.
+              PDF zaczyna się od ustawień, potem opisuje każdy dokument, a na końcu podaje średnie.
+            </p>
+          </div>
+          <div className="play-repeat-bar">
+            <label className="play-field">
+              <span>Liczba dokumentów</span>
+              <input
+                type="number"
+                min={1}
+                max={200}
+                value={repeats}
+                onChange={(event) => setRepeats(event.target.value === "" ? 1 : Number(event.target.value))}
+              />
+            </label>
+            <Button onClick={repeatExperiment} disabled={repeatBusy}>Powtórz eksperyment</Button>
+          </div>
+          {repeatNote ? <p className="play-repeat-note">{repeatNote}</p> : null}
+          {repeatMeans.length > 0 ? (
+            <dl className="play-repeat-stats">
+              {repeatMeans.map((item) => (
+                <div key={item.label}>
+                  <dt>{item.label}</dt>
+                  <dd>{item.value}</dd>
+                </div>
+              ))}
+            </dl>
+          ) : null}
+        </section>
       </section>
       {world ? (
         <section className="play-card" aria-labelledby="play-tables-title">
@@ -134,7 +208,7 @@ export default function Playground({ hidden = false }: { hidden?: boolean }) {
           <SentenceCatalog world={world} />
           <div className="play-scroll">
             <table className="grid summary play-similarity">
-              <caption>Fakty - wiersze: źródło, kolumny: pozostałe artykuły</caption>
+              <caption>Fakty — wiersze: klasa A, kolumny: klasa B i klasa −A</caption>
               <thead>
                 <tr>
                   <th>Y / X</th>
@@ -155,7 +229,7 @@ export default function Playground({ hidden = false }: { hidden?: boolean }) {
           </div>
           <div className="play-scroll">
             <table className="grid summary play-similarity">
-              <caption>Zdania - wiersze: źródło, kolumny: pozostałe artykuły</caption>
+              <caption>Zdania — wiersze: klasa A, kolumny: klasa B i klasa −A</caption>
               <thead>
                 <tr>
                   <th>Y / X</th>
@@ -184,6 +258,8 @@ export default function Playground({ hidden = false }: { hidden?: boolean }) {
       ) : <p className="play-empty">Ustaw parametry i kliknij Generuj.</p>}
       {world ? <PlayProcess key={generation} world={world} /> : null}
       {world ? <DocumentAssessment world={world} /> : null}
+      {world ? <TargetReadout world={world} /> : null}
+      <SimilarityModel settings={settings} world={world} />
     </section>
   );
 }
@@ -243,7 +319,7 @@ function SentenceCatalog({ world }: { world: PlayWorld }) {
       </ul>
       <div className="play-scroll">
         <table className="grid summary play-sentences">
-          <caption>Pozostałe artykuły i ich najlepsze zdanie źródła</caption>
+          <caption>Klasa B i klasa −A oraz ich najlepsze zdanie klasy A</caption>
           <thead>
             <tr>
               <th>Zdanie</th>
@@ -270,6 +346,79 @@ function SentenceCatalog({ world }: { world: PlayWorld }) {
   );
 }
 
+function percent(part: number, total: number): string {
+  if (total <= 0) return "brak";
+  return `${part} z ${total} (${((part / total) * 100).toFixed(0)}%)`;
+}
+
+function TargetReadout({ world }: { world: PlayWorld }) {
+  const picture: TargetPicture = useMemo(() => pictureOf(world), [world]);
+  const display = world.settings.display;
+  const lines = [
+    display.aCoverage ? `Pokrycie zdań klasy A: ${percent(picture.aSentences, picture.sentences)} zdań dokumentu zawiera fakt A. Fakty A: ${percent(picture.aFacts, picture.aFactsSeen)}.` : "",
+    display.bEntered ? `Ile B weszło: ${picture.bFacts} z ${picture.bFactsSeen} faktów B obecnych w zdaniach.` : "",
+    display.negA ? (picture.negAFacts === 0
+      ? "Z klasy −A (X) nie wszedł żaden fakt."
+      : `Z klasy −A (X) weszło ${picture.negAFacts} z ${picture.negASeen} faktów.`) : "",
+    display.purity ? `Udział klasy A: ${percent(picture.aFacts, picture.finalFacts)} faktów dokumentu.` : "",
+  ].filter((line) => line.length > 0);
+  if (lines.length === 0) return null;
+  return (
+    <section className="play-card" aria-labelledby="play-picture-title">
+      <header className="play-heading">
+        <h2 id="play-picture-title">5. Artykuł docelowy</h2>
+      </header>
+      <ul className="play-notes">
+        {lines.map((line) => <li key={line}>{line}</li>)}
+      </ul>
+    </section>
+  );
+}
+
+function SimilarityModel({ settings, world }: { settings: PlaySettings; world: PlayWorld | null }) {
+  const classA = settings.docs.find((doc) => doc.id === "A") ?? CLASS_PLAY_DEFAULTS.docs[0];
+  const classB = settings.docs.find((doc) => doc.id === "B") ?? CLASS_PLAY_DEFAULTS.docs[1];
+  const fromResearch = settings.researchIntra === true;
+  const near = intraClass(fromResearch, classA.simFrom, classA.simTo, settings.lambda, 1);
+  const far = intraClass(fromResearch, classA.simFrom, classA.simTo, settings.lambda, 8);
+  const nearB = intraClass(fromResearch, classB.simFrom, classB.simTo, settings.lambda, 1, true);
+  const sampled = world?.factSimilarities.get(JSON.stringify(["AF1", "BF1"].sort()));
+  return (
+    <section className="play-card" aria-labelledby="play-model-title">
+      <header className="play-heading">
+        <h2 id="play-model-title">Jak wyglądają podobieństwa w artykule docelowym</h2>
+      </header>
+      <p>
+        W gotowym artykule zostają wagi ustalone przy generowaniu. Scalanie ich nie losuje ponownie.
+        Zdanie jest zbiorem faktów, a jego liczba wobec innego zdania powstaje z tych wag wybranym sposobem:
+        średnią wszystkich par, best-match albo skojarzeniem.
+      </p>
+      <ul className="play-notes">
+        <li>Ten sam fakt ma wagę 1.</li>
+        <li>
+          {fromResearch
+            ? `W klasie A sąsiedzi mają ${near.toFixed(2)}, a od około 8. pozycji waga zostaje ${far.toFixed(2)}. W klasie B sąsiedzi mają ${nearB.toFixed(2)} i też szybko stają w miejscu. Kształt spadku jest nadwyżką z badań nad poziomem tematu.`
+            : `Dwa fakty klasy A o numerach i oraz j mają wagę „do” + („od” − „do”) · e^(−λ|i−j|). Przy λ = ${settings.lambda} i zakresie ${classA.simFrom}…${classA.simTo} sąsiedzi mają ${near.toFixed(2)}, a odległość 5 ma ${far.toFixed(2)}. W klasie B sąsiedzi mają ${intraClass(false, classB.simFrom, classB.simTo, settings.lambda, 1).toFixed(2)}, bo zakres to ${classB.simFrom}…${classB.simTo}.`}
+        </li>
+        <li>
+          Fakt A i fakt −A (X) o tej samej odległości indeksów dostają wagę wewnątrz klasy A ze znakiem minus.
+          Ten sam numer ma {( -intraClass(fromResearch, classA.simFrom, classA.simTo, settings.lambda, 0)).toFixed(2)}, sąsiedzi mają {( -near).toFixed(2)}.
+        </li>
+        <li>
+          Fakt A i fakt B dostają jedną liczbę wylosowaną z zakresu klasy B
+          {sampled === undefined ? "." : ` (AF1–BF1 w tym losowaniu: ${sampled.toFixed(2)}).`}
+          {" "}
+          Fakt B i fakt −A (X) dostają jedną liczbę z zakresu {settings.noiseFrom}…{settings.noiseTo}.
+        </li>
+        <li>
+          Fuzja dokłada fakty do istniejącego zdania, więc kolejne porównania widzą większy zbiór.
+          Add wstawia całe zdanie bezpośrednio za zdaniem, z którym zostało połączone, i nie miesza ich faktów.
+        </li>
+      </ul>
+    </section>
+  );
+}
+
 function assessLine(ok: boolean, title: string, detail: string) {
   return (
     <li key={title}>
@@ -289,9 +438,9 @@ function DocumentAssessment({ world }: { world: PlayWorld }) {
       <header className="play-heading">
         <h2 id="play-assess-title">4. Ocena dokumentu</h2>
         <p>
-          Po całym scalaniu. Nowy fakt pochodzi z innego artykułu i nie było go w źródle.
+          Po całym scalaniu. Nowy fakt pochodzi z klasy B albo −A i nie było go w klasie A.
           Duplikat to dodane zdanie, które zawiera fakt już obecny w źródle.
-          Szum to fakt X. Podzbiór to zdanie, którego wszystkie fakty siedzą w innym zdaniu.
+          Klasa −A to fakty XF. Podzbiór to zdanie, którego wszystkie fakty siedzą w innym zdaniu.
         </p>
       </header>
       <p className="play-status">{report.success ? "Wszystkie cztery warunki spełnione" : "Któryś warunek nie zaszedł"}</p>
@@ -312,8 +461,8 @@ function DocumentAssessment({ world }: { world: PlayWorld }) {
         )}
         {assessLine(
           report.noise.length === 0,
-          "Szum odpadł",
-          report.noise.length === 0 ? "w dokumencie nie ma faktów X" : `zostało ${report.noise.join(", ")}`,
+          "Klasa −A odpadła",
+          report.noise.length === 0 ? "w dokumencie nie ma faktów XF" : `zostało ${report.noise.join(", ")}`,
         )}
         {assessLine(
           report.redundant.length === 0,

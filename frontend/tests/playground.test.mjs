@@ -1,12 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  CLASS_PLAY_DEFAULTS,
   PLAY_DEFAULTS,
   assessPlay,
+  balanceClassMix,
+  classDecay,
+  cohortExcess,
   createPlayEngine,
   drawCount,
   generatePlay,
   labelSimilarity,
+  runClassExperiments,
   nextArticleId,
   rescorePlay,
   runBenchmark,
@@ -22,13 +27,70 @@ test("windows stay inside one article and a short article is a single window", (
   assert.deepEqual(windowsOf(["XF1", "XF2", "XF3", "XF4", "XF5"], 10), [
     ["XF1", "XF2", "XF3", "XF4", "XF5"],
   ]);
+  assert.deepEqual(windowsOf(["AF1", "AF2", "AF3", "AF4", "AF5", "AF6"], 3, 2), [
+    ["AF1", "AF2", "AF3"],
+    ["AF3", "AF4", "AF5"],
+  ]);
 });
 
-test("fixed n is capped by window size minus one", () => {
-  assert.equal(drawCount(10, 10, false, 3, () => 0), 3);
-  assert.equal(drawCount(10, 10, false, 40, () => 0), 9);
-  assert.equal(drawCount(10, 10, true, 3, () => 0), 2);
-  assert.equal(drawCount(10, 10, true, 3, () => 0.999), 9);
+test("window step skips starts and repetition can reuse one fact", () => {
+  const repeated = generatePlay({
+    ...PLAY_DEFAULTS,
+    docs: [
+      { id: "A", facts: 4, simFrom: 1, simTo: 0, inject: 0 },
+      { id: "B", facts: 1, simFrom: 1, simTo: 0, inject: 0 },
+    ],
+    noiseFacts: 1,
+    window: 4,
+    windowStep: 1,
+    repeatFacts: true,
+    randomN: false,
+    factsPerSentence: 3,
+  }, () => 0);
+  assert.equal(repeated.rowSentences[0].text, "AF1 + AF1 + AF1");
+
+  const stepped = generatePlay({
+    ...PLAY_DEFAULTS,
+    docs: [
+      { id: "A", facts: 6, simFrom: 1, simTo: 0, inject: 0 },
+      { id: "B", facts: 1, simFrom: 1, simTo: 0, inject: 0 },
+    ],
+    noiseFacts: 1,
+    window: 3,
+    windowStep: 2,
+    repeatFacts: false,
+    randomN: false,
+    factsPerSentence: 2,
+  }, () => 0.5);
+  assert.equal(stepped.rowSentences.length, 2);
+  for (const sentence of stepped.rowSentences) {
+    assert.equal(new Set(sentence.facts.map((fact) => fact.id)).size, sentence.facts.length);
+  }
+});
+
+test("sentence length is drawn from 1 to n", () => {
+  assert.equal(drawCount(10, 3, false, () => 0), 3);
+  assert.equal(drawCount(10, 40, false, () => 0), 10);
+  assert.equal(drawCount(10, 40, false, () => 0, true), 40);
+  assert.equal(drawCount(10, 3, true, () => 0), 1);
+  assert.equal(drawCount(10, 3, true, () => 0.999), 3);
+  const varied = generatePlay({
+    ...PLAY_DEFAULTS,
+    docs: [
+      { id: "A", facts: 12, simFrom: 1, simTo: 0, inject: 0 },
+      { id: "B", facts: 1, simFrom: 1, simTo: 0, inject: 0 },
+    ],
+    noiseFacts: 1,
+    window: 6,
+    windowStep: 6,
+    randomN: true,
+    repeatFacts: false,
+    factsPerSentence: 4,
+  }, () => 0.5);
+  assert.ok(varied.rowSentences.length > 1);
+  for (const sentence of varied.rowSentences) {
+    assert.ok(sentence.facts.length >= 1 && sentence.facts.length <= 4);
+  }
 });
 
 test("best match keeps a shared fact above the cartesian mean", () => {
@@ -243,6 +305,158 @@ test("benchmark averages the chosen metric over reproducible runs", () => {
   assert.equal(report.examples[0].scores.noise, 1);
   assert.ok(report.examples[0].document.length > 0);
   assert.ok(report.means.coverage > 0);
+});
+
+test("class A decays exponentially and class -A is that decay with a minus", () => {
+  assert.equal(classDecay(1, 0, 0.14, 0), 1);
+  const step = Math.exp(-0.14);
+  assert.ok(Math.abs(classDecay(1, 0, 0.14, 1) - step) < 1e-12);
+  const neutral = classDecay(0.25, -0.25, 0.14, 1);
+  const world = generatePlay({
+    ...CLASS_PLAY_DEFAULTS,
+    docs: [
+      { id: "A", facts: 4, simFrom: 1, simTo: 0, inject: 0 },
+      { id: "B", facts: 3, simFrom: 0.25, simTo: -0.25, inject: 0 },
+    ],
+    noiseFacts: 4,
+    researchIntra: false,
+    lambda: 0.14,
+    window: 4,
+    randomN: false,
+    factsPerSentence: 2,
+  }, () => 0.5);
+  const sim = (left, right) => world.factSimilarities.get(JSON.stringify([left, right].sort()));
+  assert.ok(Math.abs(sim("AF1", "AF2") - step) < 1e-12);
+  assert.ok(Math.abs(sim("AF1", "XF1") - (-1)) < 1e-12);
+  assert.ok(Math.abs(sim("XF1", "XF2") - (-step)) < 1e-12);
+  assert.ok(Math.abs(sim("BF1", "BF2") - neutral) < 1e-12);
+  assert.ok(sim("AF1", "BF1") >= -0.25 && sim("AF1", "BF1") <= 0.25);
+});
+
+test("research shape keeps class A in a tight band above the topic floor", () => {
+  assert.equal(cohortExcess(1), 1);
+  assert.equal(cohortExcess(8), 0);
+  assert.ok(cohortExcess(2) > cohortExcess(5));
+  const world = generatePlay({
+    ...CLASS_PLAY_DEFAULTS,
+    researchIntra: true,
+    docs: [
+      { id: "A", facts: 4, simFrom: 0.47, simTo: 0.38, inject: 0 },
+      { id: "B", facts: 3, simFrom: 0.25, simTo: -0.25, inject: 0 },
+    ],
+    noiseFacts: 4,
+    window: 4,
+    randomN: false,
+    factsPerSentence: 2,
+  }, () => 0.5);
+  const sim = (left, right) => world.factSimilarities.get(JSON.stringify([left, right].sort()));
+  assert.ok(Math.abs(sim("AF1", "AF2") - 0.47) < 1e-12);
+  assert.ok(sim("AF1", "AF4") < 0.47 && sim("AF1", "AF4") > 0.38);
+  assert.ok(Math.abs(sim("BF1", "BF2") - 0.045) < 1e-12);
+  assert.ok(Math.abs(sim("AF1", "XF1") - (-1)) < 1e-12);
+  assert.ok(Math.abs(sim("AF1", "XF2") - (-0.47)) < 1e-12);
+  assert.ok(sim("AF1", "BF1") >= -0.25 && sim("AF1", "BF1") <= 0.25);
+});
+
+test("class mix shares stay at 100 and the swap rebuilds both sets", () => {
+  const balanced = balanceClassMix({ a: 60, negA: 20, b: 20 }, "a", 70);
+  assert.deepEqual(balanced, { a: 70, negA: 15, b: 15 });
+  assert.equal(balanced.a + balanced.negA + balanced.b, 100);
+  assert.deepEqual(balanceClassMix({ a: 60, negA: 20, b: 20 }, "negA", 100), { a: 0, negA: 100, b: 0 });
+
+  const swapped = generatePlay({
+    ...CLASS_PLAY_DEFAULTS,
+    docs: [
+      { id: "A", facts: 4, simFrom: 1, simTo: 0, inject: 0 },
+      { id: "B", facts: 4, simFrom: 0.25, simTo: -0.25, inject: 0 },
+    ],
+    noiseFacts: 4,
+    swapPercent: 100,
+    classMix: { a: 0, negA: 0, b: 100 },
+    window: 4,
+    randomN: false,
+    factsPerSentence: 2,
+  }, () => 0.5);
+  const sourceIds = swapped.rowSentences.flatMap((sentence) => sentence.facts.map((fact) => fact.id));
+  const incomingB = swapped.columnSentences.filter((sentence) => sentence.article === "B")
+    .flatMap((sentence) => sentence.facts.map((fact) => fact.id));
+  assert.ok(sourceIds.every((id) => id.startsWith("BF")));
+  assert.ok(incomingB.every((id) => id.startsWith("AF")));
+
+  const filled = generatePlay({
+    ...CLASS_PLAY_DEFAULTS,
+    docs: [
+      { id: "A", facts: 4, simFrom: 1, simTo: 0, inject: 0 },
+      { id: "B", facts: 5, simFrom: 0.25, simTo: -0.25, inject: 0 },
+    ],
+    noiseFacts: 3,
+    swapPercent: 0,
+    classMix: { a: 60, negA: 20, b: 20 },
+    window: 20,
+    randomN: false,
+    factsPerSentence: 5,
+  }, () => 0.2);
+  const mixed = filled.columnSentences.filter((sentence) => sentence.article === "B")
+    .flatMap((sentence) => sentence.facts.map((fact) => fact.id));
+  assert.equal(mixed.length, 5);
+  assert.equal(mixed.filter((id) => id.startsWith("AF")).length, 3);
+  assert.equal(mixed.filter((id) => id.startsWith("XF")).length, 1);
+  assert.equal(mixed.filter((id) => id.startsWith("BF")).length, 1);
+
+  const beside = generatePlay({
+    ...CLASS_PLAY_DEFAULTS,
+    docs: [
+      { id: "A", facts: 4, simFrom: 1, simTo: 0, inject: 0 },
+      { id: "B", facts: 4, simFrom: 0.25, simTo: -0.25, inject: 0 },
+    ],
+    noiseFacts: 3,
+    swapPercent: 50,
+    classMix: { a: 60, negA: 20, b: 20 },
+    window: 20,
+    randomN: false,
+    factsPerSentence: 4,
+  }, () => 0.5);
+  const besideB = beside.columnSentences.filter((sentence) => sentence.article === "B")
+    .flatMap((sentence) => sentence.facts.map((fact) => fact.id));
+  const keptInA = new Set(beside.rowSentences.flatMap((sentence) => sentence.facts.map((fact) => fact.id)));
+  assert.equal(besideB.length, 4);
+  assert.equal(besideB.filter((id) => id.startsWith("AF") && !keptInA.has(id)).length, 2);
+  assert.equal(besideB.filter((id) => id.startsWith("AF")).length, 3);
+  assert.equal(besideB.filter((id) => id.startsWith("XF")).length, 1);
+  assert.equal(besideB.filter((id) => id.startsWith("BF")).length, 0);
+});
+
+test("class experiment repeats the same settings and averages the documents", () => {
+  const report = runClassExperiments({
+    ...CLASS_PLAY_DEFAULTS,
+    docs: [
+      { id: "A", facts: 6, simFrom: 1, simTo: 0, inject: 0 },
+      { id: "B", facts: 6, simFrom: 0.25, simTo: -0.25, inject: 0 },
+    ],
+    noiseFacts: 4,
+    window: 4,
+    factsPerSentence: 2,
+    randomN: false,
+  }, 3);
+  assert.equal(report.runs, 3);
+  assert.equal(report.experiments.length, 3);
+  assert.ok(report.settings.some((line) => line.includes("Wewnątrz A")));
+  assert.ok(report.experiments[0].data.includes("Zdania"));
+  assert.equal(report.experiments[0].results.length, 5);
+  assert.equal(report.means.length, 6);
+  const again = runClassExperiments({
+    ...CLASS_PLAY_DEFAULTS,
+    docs: [
+      { id: "A", facts: 6, simFrom: 1, simTo: 0, inject: 0 },
+      { id: "B", facts: 6, simFrom: 0.25, simTo: -0.25, inject: 0 },
+    ],
+    noiseFacts: 4,
+    window: 4,
+    factsPerSentence: 2,
+    randomN: false,
+  }, 3);
+  assert.equal(again.experiments[0].data, report.experiments[0].data);
+  assert.deepEqual(again.experiments[0].results, report.experiments[0].results);
 });
 
 test("added articles skip the noise letter", () => {

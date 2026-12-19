@@ -1228,6 +1228,11 @@ svg text {
   align-items: end;
 }
 
+.play-fields > .check {
+  border-bottom: 0;
+  padding: 0 0 8px;
+}
+
 .play-docs-form {
   display: grid;
   gap: 10px;
@@ -1243,6 +1248,31 @@ svg text {
 
 .play-doc-row.play-doc-compact {
   grid-template-columns: 9rem repeat(3, minmax(0, 7rem)) max-content;
+}
+
+.play-doc-row.play-class-row {
+  grid-template-columns: 13rem repeat(3, minmax(0, 7rem));
+}
+
+.play-mix {
+  display: grid;
+  gap: 10px;
+}
+
+.play-mix-row {
+  display: grid;
+  grid-template-columns: 13rem 7rem minmax(0, 1fr);
+  gap: 8px 12px;
+  align-items: end;
+}
+
+.play-mix-row > span {
+  padding-bottom: 8px;
+  font-size: 13px;
+}
+
+.play-relation-cell {
+  padding: 4px 6px;
 }
 
 .play-doc-row > strong {
@@ -1275,6 +1305,11 @@ svg text {
   font-size: 13px;
 }
 
+.play-field input:disabled {
+  color: #777;
+  background: #f3f3f3;
+}
+
 .play-field select,
 .play-field input[type="number"] {
   width: 100%;
@@ -1299,6 +1334,66 @@ svg text {
   flex-wrap: wrap;
   gap: 8px;
   align-items: center;
+}
+
+.play-repeat {
+  display: grid;
+  gap: 14px;
+  margin-top: 4px;
+  padding-top: 18px;
+  border-top: 1px solid #e0e0e0;
+}
+
+.play-repeat-head h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.play-repeat-head p,
+.play-repeat-note {
+  margin: 4px 0 0;
+  max-width: 68ch;
+  color: #555;
+  font-size: 13px;
+}
+
+.play-repeat-note {
+  margin: 0;
+}
+
+.play-repeat-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px 16px;
+}
+
+.play-repeat-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+}
+
+.play-repeat-stats > div {
+  min-width: 0;
+  padding: 12px 14px 14px;
+  border: 1px solid #e4e4e4;
+  background: #fafafa;
+}
+
+.play-repeat-stats dt {
+  color: #666;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.play-repeat-stats dd {
+  margin: 8px 0 0;
+  font-size: 22px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .play-docs {
@@ -1399,9 +1494,12 @@ svg text {
   .play-fields,
   .play-docs,
   .play-doc-row,
+  .play-doc-row.play-class-row,
+  .play-mix-row,
   .play-heaps,
   .play-beat,
-  .play-range {
+  .play-range,
+  .play-repeat-stats {
     grid-template-columns: 1fr;
   }
 }
@@ -1511,6 +1609,8 @@ svg text {
 .play-reused { font-weight: 700; background: #fff0ae; padding: 0 3px; }
 .playground .play-next-cell { box-shadow: inset 0 0 0 2px #333; }
 .play-assess { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.play-notes { margin: 0; padding-left: 1.2rem; display: grid; gap: 8px; }
+.play-notes li { display: block; }
 .play-assess li { display: grid; grid-template-columns: 4.5rem minmax(0, 1fr); gap: 12px; overflow-wrap: anywhere; }
 .play-assess b { font-weight: 600; }
 .playground tr.play-goal th,

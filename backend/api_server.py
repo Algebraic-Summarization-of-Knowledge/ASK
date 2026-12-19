@@ -111,6 +111,12 @@ class Handler(BaseHTTPRequestHandler):
                 path = save_benchmark_report(payload)
                 self._write_bytes(path.read_bytes(), "application/pdf", path.name)
                 return
+            if self.path == "/api/class-benchmark-report":
+                from report import save_class_benchmark_report
+
+                path = save_class_benchmark_report(payload)
+                self._write_bytes(path.read_bytes(), "application/pdf", path.name)
+                return
             if self.path == "/api/report":
                 from report import save_report
 

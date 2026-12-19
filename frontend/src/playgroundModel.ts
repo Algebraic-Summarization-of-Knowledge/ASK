@@ -6,14 +6,37 @@ export type DocSetup = {
   inject: number;
 };
 
+export type ClassMix = { a: number; negA: number; b: number };
+
+export type PlayDisplay = {
+  aCoverage: boolean;
+  bEntered: boolean;
+  negA: boolean;
+  purity: boolean;
+};
+
 export type PlaySettings = {
   docs: DocSetup[];
   noiseFacts: number;
   noiseFrom: number;
   noiseTo: number;
   noiseInject: number;
+  /** Playground klas A / B / −A. Benchmark zostawia false i liniowy zanik w artykule. */
+  classes: boolean;
+  lambda: number;
+  /** Wewnątrz klasy A i B: średni cosinus z badania DiverseSumm zamiast lambdy. */
+  researchIntra: boolean;
+  /** Procent faktów A wymienianych z tyloma faktami B. */
+  swapPercent: number;
+  /** 60/20/20 dzieli fakty B, które zostały po zamianie. Suma to 100% tej reszty. */
+  classMix: ClassMix;
+  display: PlayDisplay;
   window: number;
+  /** O ile indeksów przesuwa się kolejne okno. 1 daje 0–9, potem 1–10. */
+  windowStep: number;
   randomN: boolean;
+  /** Ten sam fakt może wejść do jednego zdania więcej niż raz. */
+  repeatFacts: boolean;
   factsPerSentence: number;
   scoreMode: ScoreMode;
   duplicateFrom: number;
@@ -80,8 +103,16 @@ export const PLAY_DEFAULTS: PlaySettings = {
   noiseFrom: 0,
   noiseTo: -1,
   noiseInject: 0,
+  classes: false,
+  lambda: 0.14,
+  researchIntra: false,
+  swapPercent: 20,
+  classMix: { a: 60, negA: 20, b: 20 },
+  display: { aCoverage: true, bEntered: true, negA: true, purity: true },
   window: 10,
+  windowStep: 1,
   randomN: true,
+  repeatFacts: false,
   factsPerSentence: 3,
   scoreMode: "pairs",
   duplicateFrom: 0.9,
@@ -128,8 +159,10 @@ export function sanitizeSettings(input: PlaySettings): PlaySettings {
     noiseTo: clamp(input.noiseTo, -1, 1),
     noiseInject: clamp(input.noiseInject ?? 0, 0, 1),
     window,
+    windowStep: Math.max(1, Math.round(Number.isFinite(input.windowStep) ? input.windowStep : 1) || 1),
     randomN: input.randomN,
-    factsPerSentence: Math.min(window - 1, Math.max(2, Math.round(input.factsPerSentence) || 2)),
+    repeatFacts: input.repeatFacts === true,
+    factsPerSentence: Math.max(1, Math.round(input.factsPerSentence) || 1),
     scoreMode: input.scoreMode === "best" || input.scoreMode === "match" ? input.scoreMode : "pairs",
     duplicateFrom: duplicate.from,
     duplicateTo: duplicate.to,
@@ -139,8 +172,141 @@ export function sanitizeSettings(input: PlaySettings): PlaySettings {
     addTo: add.to,
     rejectFrom: reject.from,
     rejectTo: reject.to,
+    classes: input.classes === true,
+    lambda: Math.max(0, Number.isFinite(input.lambda) ? input.lambda : PLAY_DEFAULTS.lambda),
+    researchIntra: input.researchIntra === true,
+    swapPercent: clamp(Math.round(Number.isFinite(input.swapPercent) ? input.swapPercent : PLAY_DEFAULTS.swapPercent), 0, 100),
+    classMix: normalizeClassMix(input.classMix),
+    display: displayOf(input.display),
   };
 }
+
+function displayOf(display: PlayDisplay | undefined): PlayDisplay {
+  const source = display ?? PLAY_DEFAULTS.display;
+  return {
+    aCoverage: source.aCoverage !== false,
+    bEntered: source.bEntered !== false,
+    negA: source.negA !== false,
+    purity: source.purity !== false,
+  };
+}
+
+const MIX_KEYS: (keyof ClassMix)[] = ["a", "negA", "b"];
+
+/** Zmiana jednego udziału zbioru B przelicza pozostałe tak, żeby suma została 100. */
+export function balanceClassMix(mix: ClassMix, key: keyof ClassMix, value: number): ClassMix {
+  const clamped = clamp(Math.round(Number.isFinite(value) ? value : 0), 0, 100);
+  const others = MIX_KEYS.filter((item) => item !== key);
+  const rest = 100 - clamped;
+  const prev = others.reduce((sum, item) => sum + (Number.isFinite(mix[item]) ? mix[item] : 0), 0);
+  const next: ClassMix = { a: mix.a, negA: mix.negA, b: mix.b, [key]: clamped };
+  if (prev <= 0) {
+    next[others[0]] = rest;
+    next[others[1]] = 0;
+    return next;
+  }
+  const parts = others.map((item) => {
+    const exact = (mix[item] / prev) * rest;
+    return { item, exact, floor: Math.floor(exact) };
+  });
+  let left = rest - parts.reduce((sum, part) => sum + part.floor, 0);
+  const order = new Map(others.map((item, index) => [item, index]));
+  for (const part of [...parts].sort((leftPart, rightPart) =>
+    (rightPart.exact - rightPart.floor) - (leftPart.exact - leftPart.floor)
+    || (order.get(leftPart.item)! - order.get(rightPart.item)!))) {
+    if (left <= 0) break;
+    part.floor += 1;
+    left -= 1;
+  }
+  for (const part of parts) next[part.item] = part.floor;
+  return next;
+}
+
+function normalizeClassMix(mix: ClassMix | undefined): ClassMix {
+  const source = mix ?? PLAY_DEFAULTS.classMix;
+  const rounded: ClassMix = {
+    a: clamp(Math.round(Number.isFinite(source.a) ? source.a : 0), 0, 100),
+    negA: clamp(Math.round(Number.isFinite(source.negA) ? source.negA : 0), 0, 100),
+    b: clamp(Math.round(Number.isFinite(source.b) ? source.b : 0), 0, 100),
+  };
+  if (rounded.a + rounded.negA + rounded.b === 100) return rounded;
+  return balanceClassMix(rounded, "a", rounded.a);
+}
+
+/** Relacja faktów o indeksach odległych o `distance` w jednej klasie: do + (od − do) · e^(−λ|i−j|). */
+export function classDecay(simFrom: number, simTo: number, lambda: number, distance: number): number {
+  const weight = Math.exp(-Math.max(0, lambda) * Math.abs(distance));
+  return simTo + (simFrom - simTo) * weight;
+}
+
+/** Średni cosinus par zdań DiverseSumm, artykuły 40–60 zdań, odległość 1…39. Każdy artykuł ma równą wagę. */
+export const COHORT_INTRA = [
+  0.34551106484588934, 0.3078354242490007, 0.29201174963628485, 0.2815690031892048, 0.27770685513837795,
+  0.2700639507426077, 0.2665944737397013, 0.26109663074834033, 0.26049396030223526, 0.25824403733488416,
+  0.255919747835753, 0.2539706622943145, 0.25449600657888666, 0.2534845872177974, 0.25315335710662684,
+  0.24971743847911748, 0.25211172148628547, 0.2525160738845456, 0.25101221612063696, 0.24806048130913505,
+  0.24891095687855863, 0.2520288969706855, 0.2484235804158091, 0.2505009903407738, 0.2492016340284035,
+  0.24669631044468607, 0.24700146770885312, 0.2495148336067397, 0.2507707759274649, 0.2498388431976029,
+  0.24896309081868587, 0.24910603065390602, 0.24918305040779723, 0.2527209940321774, 0.25134485070877843,
+  0.24747338950216685, 0.2502254635606975, 0.24429349959965146, 0.24204653870931675,
+];
+
+/** Odległość 0 to ten sam fakt. Dalej średnia z badania, a poza zmierzonym zakresem ostatni punkt. */
+export function cohortIntra(distance: number): number {
+  const gap = Math.abs(distance);
+  if (gap <= 0) return 1;
+  return COHORT_INTRA[Math.min(COHORT_INTRA.length, Math.ceil(gap)) - 1];
+}
+
+/** Średnia wszystkich par w artykule. Nadwyżka sąsiadów nad tym poziomem to około 0,083. */
+export const COHORT_BASELINE = 0.2627958984174419;
+
+/** 1 przy sąsiadach, 0 gdy średnia z badania schodzi do poziomu tematu (około 8. pozycji). */
+export function cohortExcess(distance: number): number {
+  const gap = Math.abs(distance);
+  if (gap <= 0) return 1;
+  const span = COHORT_INTRA[0] - COHORT_BASELINE;
+  return clamp((cohortIntra(gap) - COHORT_BASELINE) / span, 0, 1);
+}
+
+/**
+ * Wewnątrz klasy. Lambda: „do” + („od” − „do”) · e^(−λ|i−j|).
+ * Badania: ten sam fakt to 1. Od odległości 1 waga to podłoga + nadwyżka · (sąsiedzi − podłoga).
+ * Przy `center` sąsiedzi i podłoga siedzą ciasno wokół środka zakresu, a sam zakres zostaje do losowania par między klasami.
+ */
+export function intraClass(
+  research: boolean,
+  simFrom: number,
+  simTo: number,
+  lambda: number,
+  distance: number,
+  center = false,
+): number {
+  if (!research) return classDecay(simFrom, simTo, lambda, distance);
+  if (Math.abs(distance) <= 1e-12) return 1;
+  const excess = cohortExcess(distance);
+  const mid = (simFrom + simTo) / 2;
+  const near = center ? mid + 0.045 : simFrom;
+  const floor = center ? mid - 0.045 : simTo;
+  return floor + excess * (near - floor);
+}
+
+/** Ustawienia playgroundu: klasy zamiast artykułów A, B i X. */
+export const CLASS_PLAY_DEFAULTS: PlaySettings = {
+  ...PLAY_DEFAULTS,
+  classes: true,
+  lambda: 0.14,
+  researchIntra: true,
+  scoreMode: "best",
+  docs: [
+    { id: "A", facts: 100, simFrom: 0.47, simTo: 0.38, inject: 0 },
+    { id: "B", facts: 100, simFrom: 0.25, simTo: -0.25, inject: 0 },
+  ],
+  noiseFacts: 100,
+  noiseFrom: 0,
+  noiseTo: -1,
+  noiseInject: 0,
+};
 
 export function nextArticleId(ids: string[]): string | null {
   const used = new Set(ids);
@@ -152,22 +318,30 @@ export function nextArticleId(ids: string[]): string | null {
   return null;
 }
 
-export function windowsOf<T>(items: T[], size: number): T[][] {
+export function windowsOf<T>(items: T[], size: number, step = 1): T[][] {
   if (items.length === 0) return [];
   const width = Math.max(1, Math.round(size));
+  const stride = Math.max(1, Math.round(step) || 1);
   if (items.length <= width) return [items.slice()];
   const windows: T[][] = [];
-  for (let start = 0; start + width <= items.length; start += 1) {
+  for (let start = 0; start + width <= items.length; start += stride) {
     windows.push(items.slice(start, start + width));
   }
   return windows;
 }
 
-export function drawCount(windowLength: number, windowSize: number, random: boolean, fixed: number, rng: () => number): number {
-  const upper = Math.max(1, Math.min(windowLength, Math.max(1, windowSize - 1)));
-  const lower = Math.min(2, upper);
-  if (!random) return Math.min(upper, Math.max(lower, Math.round(fixed) || lower));
-  return lower + Math.floor(rng() * (upper - lower + 1));
+/** Liczba faktów w zdaniu. Losowo: każda wartość od 1 do n. Bez powtórzeń n nie przekracza okna. */
+export function drawCount(
+  windowLength: number,
+  maxFacts: number,
+  random: boolean,
+  rng: () => number,
+  replace = false,
+): number {
+  const n = Math.max(1, Math.round(maxFacts) || 1);
+  const upper = replace ? n : Math.max(1, Math.min(Math.max(1, windowLength), n));
+  if (!random) return upper;
+  return 1 + Math.floor(rng() * upper);
 }
 
 function uniform(rng: () => number, from: number, to: number): number {
@@ -184,7 +358,80 @@ function makeFacts(article: string, count: number): Fact[] {
   }));
 }
 
-function sampleFacts(facts: Fact[], count: number, rng: () => number): Fact[] {
+function shuffleTake(facts: Fact[], count: number, rng: () => number): Fact[] {
+  const copy = facts.slice();
+  for (let index = copy.length - 1; index > 0; index -= 1) {
+    const swap = Math.floor(rng() * (index + 1));
+    const item = copy[index];
+    copy[index] = copy[swap];
+    copy[swap] = item;
+  }
+  return copy.slice(0, Math.max(0, Math.min(Math.round(count), copy.length)));
+}
+
+function cycleFacts(facts: Fact[], count: number): Fact[] {
+  if (count <= 0 || facts.length === 0) return [];
+  return Array.from({ length: count }, (_, index) => facts[index % facts.length]);
+}
+
+function allocateSlots(total: number, weights: number[]): number[] {
+  if (total <= 0) return weights.map(() => 0);
+  const sum = weights.reduce((acc, value) => acc + Math.max(0, value), 0);
+  if (sum <= 0) return [total, ...weights.slice(1).map(() => 0)];
+  const raw = weights.map((weight) => (Math.max(0, weight) / sum) * total);
+  const slots = raw.map((value) => Math.floor(value));
+  let left = total - slots.reduce((acc, value) => acc + value, 0);
+  const order = raw
+    .map((value, index) => ({ index, fraction: value - Math.floor(value) }))
+    .sort((leftPart, rightPart) => rightPart.fraction - leftPart.fraction || leftPart.index - rightPart.index);
+  for (const item of order) {
+    if (left <= 0) break;
+    slots[item.index] += 1;
+    left -= 1;
+  }
+  return slots;
+}
+
+/** 100% to fakty B po zamianie. Wymienione A dokładamy obok i idą dalej do scalania. */
+function mixClassSequences(
+  poolA: Fact[],
+  poolB: Fact[],
+  poolX: Fact[],
+  settings: PlaySettings,
+  rng: () => number,
+): { sourceA: Fact[]; mixedB: Fact[] } {
+  const swapCount = Math.min(
+    poolA.length,
+    poolB.length,
+    Math.round(poolA.length * clamp(settings.swapPercent, 0, 100) / 100),
+  );
+  const pickedA = shuffleTake(poolA, swapCount, rng);
+  const pickedB = shuffleTake(poolB, swapCount, rng);
+  const partner = new Map(pickedA.map((fact, index) => [fact.id, pickedB[index]]));
+  const swappedB = new Set(pickedB.map((fact) => fact.id));
+  const sourceA = poolA.map((fact) => partner.get(fact.id) ?? fact);
+  const stayedA = poolA.filter((fact) => !partner.has(fact.id));
+  const stayedB = poolB.filter((fact) => !swappedB.has(fact.id));
+  const [aSlots, xSlots, bSlots] = allocateSlots(stayedB.length, [
+    settings.classMix.a,
+    settings.classMix.negA,
+    settings.classMix.b,
+  ]);
+  const mixedB = [
+    ...pickedA,
+    ...cycleFacts(stayedA, aSlots),
+    ...cycleFacts(poolX, xSlots),
+    ...cycleFacts(stayedB, bSlots),
+  ];
+  return { sourceA, mixedB };
+}
+
+function sampleFacts(facts: Fact[], count: number, rng: () => number, replace = false): Fact[] {
+  if (facts.length === 0 || count <= 0) return [];
+  if (replace) {
+    return Array.from({ length: count }, () => facts[Math.floor(rng() * facts.length)])
+      .sort((left, right) => left.index - right.index);
+  }
   const copy = facts.slice();
   for (let index = copy.length - 1; index > 0; index -= 1) {
     const swap = Math.floor(rng() * (index + 1));
@@ -317,9 +564,9 @@ export function labelSimilarity(sim: number, settings: PlaySettings): PlayLabel 
 }
 
 function sentencesFrom(article: string, facts: Fact[], settings: PlaySettings, rng: () => number): BuiltSentence[] {
-  return windowsOf(facts, settings.window).map((window, index) => {
-    const count = drawCount(window.length, settings.window, settings.randomN, settings.factsPerSentence, rng);
-    const picked = sampleFacts(window, count, rng);
+  return windowsOf(facts, settings.window, settings.windowStep).map((window, index) => {
+    const count = drawCount(window.length, settings.factsPerSentence, settings.randomN, rng, settings.repeatFacts);
+    const picked = sampleFacts(window, count, rng, settings.repeatFacts);
     return {
       id: `${article}S${index + 1}`,
       article,
@@ -387,8 +634,20 @@ export function generatePlay(
     if (!left || !right) return 0;
     if (left.article === right.article) {
       const range = rangeOfArticle.get(left.article)!;
+      const distance = Math.abs(left.index - right.index);
+      if (settings.classes) {
+        if (left.article === "X") {
+          const positive = rangeOfArticle.get(source.id) ?? range;
+          return -intraClass(settings.researchIntra, positive.from, positive.to, settings.lambda, distance);
+        }
+        return intraClass(settings.researchIntra, range.from, range.to, settings.lambda, distance, left.article === "B");
+      }
       const span = Math.max(1, groups.find((group) => group.id === left.article)!.facts.length - 1);
-      return decay(range.from, range.to, Math.abs(left.index - right.index), span);
+      return decay(range.from, range.to, distance, span);
+    }
+    if (settings.classes && (left.article === "X" || right.article === "X") && (left.article === source.id || right.article === source.id)) {
+      const positive = rangeOfArticle.get(source.id)!;
+      return -intraClass(settings.researchIntra, positive.from, positive.to, settings.lambda, Math.abs(left.index - right.index));
     }
     const key = [leftId, rightId].sort().join("|");
     const stored = crossed.get(key);
@@ -411,6 +670,16 @@ export function generatePlay(
   if (directed) {
     copyFacts("A", "B", directed.aToB, groups, sequences, rng);
     copyFacts("B", "A", directed.bToA, groups, sequences, rng);
+  } else if (settings.classes) {
+    const mixed = mixClassSequences(
+      groups.find((group) => group.id === "A")?.facts ?? [],
+      groups.find((group) => group.id === "B")?.facts ?? [],
+      groups.find((group) => group.id === "X")?.facts ?? [],
+      settings,
+      rng,
+    );
+    sequences.set("A", mixed.sourceA);
+    sequences.set("B", mixed.mixedB);
   } else {
     for (const group of groups) {
       if (group.inject <= 0) continue;
@@ -739,6 +1008,136 @@ export function assessPlay(world: PlayWorld): PlayAssessment {
     document: final.source.map((sentence) => `${sentence.id}: ${sentence.text}`),
     success: missing.length === 0 && copied.length === 0 && noise.length === 0 && redundant.length === 0,
   };
+}
+
+export type TargetPicture = {
+  aSentences: number;
+  sentences: number;
+  aFacts: number;
+  aFactsSeen: number;
+  bFacts: number;
+  bFactsSeen: number;
+  negAFacts: number;
+  negASeen: number;
+  aShare: number;
+  finalFacts: number;
+};
+
+function countArticle(facts: Iterable<Fact>, article: string): number {
+  const ids = new Set<string>();
+  for (const fact of facts) if (fact.article === article) ids.add(fact.id);
+  return ids.size;
+}
+
+/** Liczby artykułu docelowego po scalaniu. */
+export function pictureOf(world: PlayWorld): TargetPicture {
+  const final = createPlayEngine(world).run();
+  const written = [...world.rowSentences, ...world.columnSentences].flatMap((sentence) => sentence.facts);
+  const kept = final.source.flatMap((sentence) => sentence.facts);
+  const aFacts = countArticle(kept, "A");
+  const aFactsSeen = countArticle(written, "A");
+  const finalFacts = new Set(kept.map((fact) => fact.id)).size;
+  return {
+    aSentences: final.source.filter((sentence) => sentence.facts.some((fact) => fact.article === "A")).length,
+    sentences: final.source.length,
+    aFacts,
+    aFactsSeen,
+    bFacts: countArticle(kept, "B"),
+    bFactsSeen: countArticle(written, "B"),
+    negAFacts: countArticle(kept, "X"),
+    negASeen: countArticle(written, "X"),
+    aShare: finalFacts === 0 ? 1 : aFacts / finalFacts,
+    finalFacts,
+  };
+}
+
+export type ClassExperiment = {
+  index: number;
+  data: string;
+  results: string[];
+};
+
+export type ClassExperimentReport = {
+  runs: number;
+  settings: string[];
+  experiments: ClassExperiment[];
+  means: { label: string; value: string }[];
+};
+
+function percentText(value: number): string {
+  return `${(value * 100).toFixed(1)}%`;
+}
+
+export function describeClassSettings(settings: PlaySettings): string[] {
+  const clean = sanitizeSettings(settings);
+  const classA = clean.docs.find((doc) => doc.id === "A");
+  const classB = clean.docs.find((doc) => doc.id === "B");
+  const mode = SCORE_MODES.find((item) => item.id === clean.scoreMode)?.label ?? clean.scoreMode;
+  const length = clean.randomN
+    ? `Liczba faktów w zdaniu jest losowana od 1 do ${clean.factsPerSentence}.`
+    : `Każde zdanie ma ${clean.factsPerSentence} faktów.`;
+  return [
+    `Klasa A: ${classA?.facts ?? 0} faktów, podobieństwo od ${classA?.simFrom ?? 0} do ${classA?.simTo ?? 0}.`,
+    `Klasa B: ${classB?.facts ?? 0} faktów, podobieństwo od ${classB?.simFrom ?? 0} do ${classB?.simTo ?? 0}.`,
+    `Klasa −A (X): ${clean.noiseFacts} faktów, podobieństwo od ${clean.noiseFrom} do ${clean.noiseTo}.`,
+    clean.researchIntra
+      ? "Wewnątrz A: ten sam fakt 1, sąsiedzi «od», dalsze fakty «do». Spadek ma kształt nadwyżki z badań i kończy się około 8. pozycji. Wewnątrz B ten sam kształt wokół środka zakresu B. Relacja A do −A (X) jest wagą A ze znakiem minus."
+      : `Lambda: ${clean.lambda}. W klasie waga to „do” + („od” − „do”) · e^(−λ|i−j|). Relacja A do −A (X) jest tą wagą ze znakiem minus.`,
+    `Zamiana A ↔ B: ${clean.swapPercent}% faktów A. Te fakty A wchodzą do zbioru B poza skład 100%.`,
+    `Pozostałe fakty B: ${clean.classMix.a}% z reszty A, ${clean.classMix.negA}% z −A (X), ${clean.classMix.b}% własnych faktów B.`,
+    `Okno ${clean.window}, przesunięcie ${clean.windowStep}. ${length} ${clean.repeatFacts ? "Z powtórzeniami w zdaniu." : "Bez powtórzeń w zdaniu."}`,
+    `Łączenie podobieństw: ${mode}.`,
+    `Progi: D [${clean.duplicateFrom}; ${clean.duplicateTo}], F [${clean.fusionFrom}; ${clean.fusionTo}], Add [${clean.addFrom}; ${clean.addTo}], R [${clean.rejectFrom}; ${clean.rejectTo}].`,
+  ];
+}
+
+function articleCount(sentences: BuiltSentence[], article: string): number {
+  return new Set(sentences.flatMap((sentence) => sentence.facts.filter((fact) => fact.article === article).map((fact) => fact.id))).size;
+}
+
+/** Powtarza scalanie na wielu dokumentach z tych samych ustawień. Kolejne losowania mają ziarna 1, 2, … */
+export function runClassExperiments(input: PlaySettings, runs: number): ClassExperimentReport {
+  const count = Math.max(1, Math.min(200, Math.round(runs) || 1));
+  const totals = { sentences: 0, facts: 0, bEntered: 0, negAEntered: 0, negAHits: 0, purity: 0 };
+  const experiments: ClassExperiment[] = [];
+  for (let index = 0; index < count; index += 1) {
+    const world = generatePlay(input, benchmarkRng(index + 1));
+    const picture = pictureOf(world);
+    const sentences = [...world.rowSentences, ...world.columnSentences];
+    const lengths = sentences.map((sentence) => sentence.facts.length);
+    const shortest = lengths.length === 0 ? 0 : Math.min(...lengths);
+    const longest = lengths.length === 0 ? 0 : Math.max(...lengths);
+    const sentenceCoverage = ratio(picture.aSentences, picture.sentences);
+    const factCoverage = ratio(picture.aFacts, picture.aFactsSeen);
+    totals.sentences += sentenceCoverage;
+    totals.facts += factCoverage;
+    totals.bEntered += picture.bFacts;
+    totals.negAEntered += picture.negAFacts;
+    totals.negAHits += picture.negAFacts > 0 ? 1 : 0;
+    totals.purity += picture.aShare;
+    const fromB = world.columnSentences.filter((sentence) => sentence.article === "B").length;
+    const fromN = world.columnSentences.filter((sentence) => sentence.article === "X").length;
+    experiments.push({
+      index: index + 1,
+      data: `Zdania: A ${world.rowSentences.length}, B ${fromB}, −A (X) ${fromN}. Fakty w zdaniach: A ${articleCount(sentences, "A")}, B ${articleCount(sentences, "B")}, −A (X) ${articleCount(sentences, "X")}. Długość zdań: ${shortest === longest ? shortest : `${shortest}–${longest}`}.`,
+      results: [
+        `Pokrycie zdań z faktem A: ${picture.aSentences} z ${picture.sentences} (${percentText(sentenceCoverage)}).`,
+        `Fakty A w dokumencie: ${picture.aFacts} z ${picture.aFactsSeen} (${percentText(factCoverage)}).`,
+        `Fakty B w dokumencie: ${picture.bFacts} z ${picture.bFactsSeen}.`,
+        `Fakty −A (X) w dokumencie: ${picture.negAFacts} z ${picture.negASeen}.`,
+        `Udział klasy A: ${percentText(picture.aShare)}.`,
+      ],
+    });
+  }
+  const means = [
+    { label: "Pokrycie zdań z faktem A", value: percentText(totals.sentences / count) },
+    { label: "Fakty A w dokumencie", value: percentText(totals.facts / count) },
+    { label: "Fakty B w dokumencie", value: (totals.bEntered / count).toFixed(1) },
+    { label: "Fakty −A (X) w dokumencie", value: (totals.negAEntered / count).toFixed(1) },
+    { label: "Dokumenty z faktem −A (X)", value: `${totals.negAHits} z ${count}` },
+    { label: "Udział klasy A", value: percentText(totals.purity / count) },
+  ];
+  return { runs: count, settings: describeClassSettings(input), experiments, means };
 }
 
 export type MetricId = "noise" | "coverage" | "novel" | "copies" | "subsets" | "success";

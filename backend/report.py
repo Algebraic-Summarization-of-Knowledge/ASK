@@ -114,33 +114,18 @@ def save_benchmark_report(payload: dict) -> Path:
         text = "" if value is None else str(value)
         return text if unicode_ok else _text(text)
 
-    def block(text: object, size: int = 11, bold: bool = False, height: float = 5.5, gap: float = 1.5) -> None:
-        pdf.set_x(pdf.l_margin)
-        pdf.set_font(family, "B" if bold else "", size)
-        pdf.multi_cell(
-            pdf.epw,
-            height,
-            line_of(text),
-            align="L",
-            new_x="LMARGIN",
-            new_y="NEXT",
-        )
-        if gap:
-            pdf.ln(gap)
+    def paragraph(text: object, size: int = 11, gap: float = 2) -> None:
+        pdf.set_font(family, size=size)
+        pdf.multi_cell(pdf.epw, 5.5, line_of(text), align="L")
+        pdf.ln(gap)
 
     def heading(text: str) -> None:
         pdf.ln(2)
-        block(text, size=13, bold=True, height=7, gap=1)
+        pdf.set_font(family, "B", 13)
+        pdf.multi_cell(pdf.epw, 7, line_of(text), align="L")
         pdf.set_draw_color(190, 190, 190)
-        y = pdf.get_y()
-        pdf.line(pdf.l_margin, y, pdf.w - pdf.r_margin, y)
+        pdf.line(pdf.l_margin, pdf.get_y(), pdf.w - pdf.r_margin, pdf.get_y())
         pdf.ln(3)
-
-    def score_row(label: str, value: str, bold: bool = False) -> None:
-        pdf.set_x(pdf.l_margin)
-        pdf.set_font(family, "B" if bold else "", 11)
-        pdf.cell(130, 7, line_of(label), new_x="RIGHT", new_y="TOP")
-        pdf.cell(pdf.epw - 130, 7, value, align="R", new_x="LMARGIN", new_y="NEXT")
 
     def rule() -> None:
         pdf.ln(1)
@@ -156,59 +141,145 @@ def save_benchmark_report(payload: dict) -> Path:
     metrics = [item for item in (payload.get("metrics") or []) if isinstance(item, dict)]
     examples = [item for item in (payload.get("examples") or []) if isinstance(item, dict)]
 
-    block("ASK benchmark", size=16, bold=True, height=9, gap=2)
-    block(f"Data: {stamp}", gap=0.6)
-    block(f"Liczba przykładów: {payload.get('runs', len(examples))}. Każdy jest niżej rozpisany osobno.", gap=0.6)
-    block(f"Algorytm łączenia: {payload.get('scoreMode') or '-'}", gap=0.6)
-    block(f"Wstrzyknięcie: {payload.get('inject') or '-'}", gap=0.6)
-    block(f"Metryka celu: {payload.get('metric') or '-'}", gap=0.6)
-    block(
+    pdf.set_font(family, "B", 16)
+    pdf.multi_cell(pdf.epw, 9, "ASK benchmark", align="L")
+    pdf.ln(1)
+    paragraph(f"Data: {stamp}", gap=1)
+    paragraph(f"Liczba przykładów: {payload.get('runs', len(examples))}. Każdy jest niżej rozpisany osobno.", gap=1)
+    paragraph(f"Algorytm łączenia: {payload.get('scoreMode') or '-'}", gap=1)
+    paragraph(f"Wstrzyknięcie: {payload.get('inject') or '-'}", gap=1)
+    paragraph(f"Metryka celu: {payload.get('metric') or '-'}", gap=1)
+    paragraph(
         "Wagi między faktami są losowane raz na przykład i zostają zamrożone. "
         "Zdania dostają etykietę z progów D, F, A i R. Kopiec scala w kolejności D, F, A, R."
     )
 
     heading("Średnie")
-    block("Gwiazdka oznacza metrykę wybraną jako cel tego przebiegu.", size=10, gap=2)
+    paragraph("Gwiazdka oznacza metrykę wybraną jako cel tego przebiegu.", size=10, gap=2)
     for item in metrics:
         label = str(item.get("label") or "")
         if item.get("goal"):
             label = f"* {label}"
         mean = float(item.get("mean") or 0) * 100
-        score_row(label, f"{mean:.1f}%", bold=bool(item.get("goal")))
+        pdf.set_font(family, "B" if item.get("goal") else "", 11)
+        pdf.cell(118, 7, line_of(label))
+        pdf.cell(0, 7, f"{mean:.1f}%", new_x="LMARGIN", new_y="NEXT")
     pdf.ln(2)
 
     heading("Co mierzy każda metryka")
     for item in metrics:
-        block(item.get("label") or "", bold=True, height=6, gap=0.4)
-        block(item.get("about") or "", gap=3)
+        pdf.set_font(family, "B", 11)
+        pdf.multi_cell(pdf.epw, 6, line_of(item.get("label") or ""), align="L")
+        paragraph(item.get("about") or "", gap=3)
 
     heading("Przykłady")
-    block(
+    paragraph(
         "Dla każdego losowania podane są wszystkie metryki, potem co zostało w dokumencie "
         "i lista zdań końcowych. Identyfikator faktu mówi, z którego artykułu pochodzi.",
         size=10,
     )
     if not examples:
-        block("Brak przykładów.")
+        paragraph("Brak przykładów.")
     for example in examples:
-        block(f"Przykład {example.get('index', '')}", size=12, bold=True, height=7, gap=1)
+        pdf.set_font(family, "B", 12)
+        pdf.multi_cell(pdf.epw, 7, line_of(f"Przykład {example.get('index', '')}"), align="L")
         scores = example.get("scores") if isinstance(example.get("scores"), dict) else {}
         for item in metrics:
             value = float(scores.get(item.get("id"), 0) or 0) * 100
             mark = "* " if item.get("goal") else ""
-            score_row(f"{mark}{item.get('label') or ''}", f"{value:.1f}%", bold=bool(item.get("goal")))
+            pdf.set_font(family, "B" if item.get("goal") else "", 10)
+            pdf.cell(118, 6, line_of(f"{mark}{item.get('label') or ''}"))
+            pdf.cell(0, 6, f"{value:.1f}%", new_x="LMARGIN", new_y="NEXT")
         pdf.ln(1)
-        block(f"Brakujące nowe fakty: {names(example.get('missing'))}", size=10, gap=0.4)
-        block(f"Szum w dokumencie: {names(example.get('noise'))}", size=10, gap=0.4)
-        block(f"Skopiowane duplikaty: {names(example.get('copied'))}", size=10, gap=0.4)
-        block(f"Podzbiory: {names(example.get('redundant'))}", size=10, gap=0.8)
-        block("Dokument końcowy", size=10, bold=True, gap=0.4)
+        paragraph(f"Brakujące nowe fakty: {names(example.get('missing'))}", size=10, gap=1)
+        paragraph(f"Szum w dokumencie: {names(example.get('noise'))}", size=10, gap=1)
+        paragraph(f"Skopiowane duplikaty: {names(example.get('copied'))}", size=10, gap=1)
+        paragraph(f"Podzbiory: {names(example.get('redundant'))}", size=10, gap=1)
+        pdf.set_font(family, "B", 10)
+        pdf.multi_cell(pdf.epw, 5.5, "Dokument końcowy", align="L")
         document = example.get("document") if isinstance(example.get("document"), list) else []
         if not document:
-            block("brak", size=10, gap=0.4)
+            paragraph("brak", size=10, gap=1)
         for sentence in document:
-            block(sentence, size=10, gap=0.3)
+            paragraph(sentence, size=10, gap=0.4)
         rule()
+
+    pdf.output(path)
+    return path
+
+
+def save_class_benchmark_report(payload: dict) -> Path:
+    folder = REPORTS / "benchmark"
+    folder.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    path = folder / f"{datetime.now().strftime('%Y%m%d-%H%M%S')}_klasy.pdf"
+    pdf = FPDF(format="A4")
+    pdf.set_margins(16, 16, 16)
+    pdf.set_auto_page_break(auto=True, margin=16)
+    regular = Path("C:/Windows/Fonts/arial.ttf")
+    bold = Path("C:/Windows/Fonts/arialbd.ttf")
+    family = "Helvetica"
+    if regular.is_file() and bold.is_file():
+        pdf.add_font("App", "", str(regular))
+        pdf.add_font("App", "B", str(bold))
+        family = "App"
+    pdf.add_page()
+    unicode_ok = family == "App"
+
+    def line_of(value: object) -> str:
+        text = "" if value is None else str(value)
+        return text if unicode_ok else _text(text)
+
+    def block(text: object, size: int = 11, bold: bool = False, gap: float = 1.4) -> None:
+        pdf.set_x(pdf.l_margin)
+        pdf.set_font(family, "B" if bold else "", size)
+        pdf.multi_cell(pdf.epw, 5.5, line_of(text), align="L", new_x="LMARGIN", new_y="NEXT")
+        if gap:
+            pdf.ln(gap)
+
+    def heading(text: str) -> None:
+        pdf.ln(2)
+        block(text, size=13, bold=True, gap=1)
+        pdf.set_draw_color(190, 190, 190)
+        pdf.line(pdf.l_margin, pdf.get_y(), pdf.w - pdf.r_margin, pdf.get_y())
+        pdf.ln(3)
+
+    settings = [str(item) for item in (payload.get("settings") or []) if str(item).strip()]
+    experiments = [item for item in (payload.get("experiments") or []) if isinstance(item, dict)]
+    means = [item for item in (payload.get("means") or []) if isinstance(item, dict)]
+
+    block("ASK, powtórzenie eksperymentu na klasach", size=16, bold=True, gap=2)
+    block(f"Data: {stamp}", size=10, gap=1)
+    block(
+        f"Liczba dokumentów: {payload.get('runs', len(experiments))}. "
+        "Każdy dokument losuje wagi i skład zbiorów od nowa, przy tych samych ustawieniach.",
+        size=10,
+        gap=2,
+    )
+    heading("Ustawienia")
+    for line in settings:
+        block(line, size=10, gap=1)
+    if not settings:
+        block("Brak opisu ustawień.", size=10)
+
+    heading("Dokumenty")
+    if not experiments:
+        block("Brak dokumentów.")
+    for item in experiments:
+        block(f"Dokument {item.get('index', '')}", size=12, bold=True, gap=1)
+        block(f"Dane. {item.get('data') or 'brak opisu'}", size=10, gap=1)
+        results = item.get("results") if isinstance(item.get("results"), list) else []
+        if not results:
+            block("Wyniki. brak", size=10, gap=2)
+        for result in results:
+            block(f"Wynik. {result}", size=10, gap=0.6)
+        pdf.ln(1.5)
+
+    heading("Średnie")
+    if not means:
+        block("Brak średnich.")
+    for item in means:
+        block(f"{item.get('label') or ''}: {item.get('value') or ''}", size=11, bold=True, gap=1)
 
     pdf.output(path)
     return path
