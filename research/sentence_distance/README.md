@@ -12,14 +12,25 @@ To analiza eksploracyjna, nie reprezentatywna losowa próba artykułów.
 Grupy pochodzą z manifestu. Różne grupy mogą dotyczyć wspólnego wydarzenia,
 więc nie muszą być niezależne. Artykuły AP z przesłanych PDF-ów analizujemy osobno.
 
-## Pytanie i hipotezy
+## Cel i pytanie badawcze
 
-Czy w oryginalnej kolejności zdań średnie podobieństwo bezpośrednich sąsiadów
-jest większe niż przy losowym uporządkowaniu tych samych zdań?
+Jak rozkłada się podobieństwo semantyczne między zdaniami wewnątrz artykułów
+i jak wiąże się z odległością między zdaniami? Jest to główne pytanie opisowe.
+Raportujemy histogram wszystkich par, statystyki poszczególnych tekstów i średnie
+według odległości. Hipotezy o kolejności dotyczą wyłącznie pomocniczej kontroli
+bezpośredniego sąsiedztwa, a nie całego rozkładu ani kształtu funkcji zaniku.
 
-H0, model odniesienia: przy ustalonej treści każdego artykułu wszystkie kolejności
-jego zdań są jednakowo prawdopodobne. Kolejności losujemy niezależnie między tekstami.
-H1: średnie podobieństwo sąsiadów, uśrednione po artykułach, jest wyższe w oryginale.
+## Rozkład podobieństw
+
+Histogram ma 40 równych przedziałów od -1 do 1, o szerokości 0,05.
+Przedziały są lewostronnie domknięte, ostatni obejmuje również 1.
+Dla każdego artykułu liczymy udział wszystkich unikalnych par w przedziale,
+a następnie średnią tych udziałów po artykułach. Każdy tekst ma równą wagę;
+nie sumujemy wszystkich par w jeden rozkład z dominacją dłuższych tekstów.
+Suma średnich udziałów wynosi 1. Dla pojedynczego artykułu histogram przedstawia
+zwykłe udziały jego par. Tabela zawiera średnią, medianę i kwartyle wszystkich par
+osobno dla każdego artykułu. Maksimum jednej pary nie zastępuje średniej tekstu.
+Wyniki dotyczą podobieństwa w reprezentacji MiniLM, nie liczby wspólnych faktów.
 
 ## Przygotowanie i pomiar
 
@@ -45,7 +56,13 @@ To eliminuje zmianę składu puli w obrębie wyświetlanego zakresu, ale nie usu
 różnic stylu i tematu. Podsumowanie liczby wszystkich par dotyczy całych tekstów.
 Średnia sąsiadów i tasowanie także korzystają z całych artykułów.
 
-## Kontrola przez tasowanie
+## Analiza pomocnicza: kontrola przez tasowanie
+
+H0, model odniesienia: przy ustalonej treści każdy porządek zdań danego artykułu
+traktujemy jako jednakowo prawdopodobny; kolejności losujemy niezależnie między tekstami.
+H1: średnie podobieństwo sąsiadów po artykułach jest wyższe w oryginale niż przy
+losowym uporządkowaniu. Nie jest to hipoteza o całym rozkładzie podobieństw.
+
 
 T to średnia podobieństw n-1 par sąsiadów. Nie łączymy końca z początkiem tekstu.
 Oczekiwana wartość T przy losowej kolejności równa jest średniej wszystkich par.
@@ -92,6 +109,7 @@ python backend/sentence_distance_corpus.py --permutations 1000 --seed 20261217 -
 - Wynik badania: `frontend/src/researchData/diverseLengthDistance.json`.
 - Szczegóły artykułów: `frontend/public/research/sentence-distance/<id>.json`.
   Podobieństwa zapisano jako spłaszczony górny trójkąt macierzy z pełną precyzją.
+- Histogram par: `frontend/public/research/sentence-distance-cohort/pair-distribution.svg`.
 - Wykresy do odtworzenia: `frontend/public/research/sentence-distance-cohort/`.
 - Pamięć podręczna embeddingów: `data/sentence-distance/` (ignorowana przez Git).
 - Testy: `python -m unittest discover -s backend -p "test_sentence_distance*.py" -v`.

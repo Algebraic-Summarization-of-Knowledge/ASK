@@ -1,7 +1,7 @@
 import json
 import unittest
 
-from sentence_distance_cohort import OUTPUT, build_cohort
+from sentence_distance_cohort import OUTPUT, build_cohort, pair_distribution
 from sentence_distance_corpus import INDEX, PUBLIC
 
 
@@ -25,6 +25,18 @@ class FixedCohortTests(unittest.TestCase):
         # No truncation: whole-article sentence/pair counts are retained.
         self.assertEqual(result["sentenceCount"], sum(a["sentenceCount"] for a in expected))
         self.assertEqual(result["pairCount"], sum(a["pairCount"] for a in expected))
+
+    def test_distribution_uses_equal_article_weights_and_includes_endpoints(self):
+        distribution = pair_distribution([
+            {"id": "short", "similarities": [-1]},
+            {"id": "long", "similarities": [1] * 9},
+        ])
+        self.assertEqual(distribution["bins"][0]["share"], .5)
+        self.assertEqual(distribution["bins"][-1]["share"], .5)
+        self.assertAlmostEqual(sum(b["share"] for b in distribution["bins"]), 1)
+        self.assertEqual(distribution["pairCount"], 10)
+        self.assertEqual(distribution["articleSummaries"][0]["median"], -1)
+        self.assertEqual(distribution["articleSummaries"][1]["median"], 1)
 
     def test_invalid_or_empty_ranges_are_rejected(self):
         for minimum, maximum in [(1, 60), (60, 40), (10000, 10001)]:

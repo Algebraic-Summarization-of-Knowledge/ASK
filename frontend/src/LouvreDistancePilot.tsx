@@ -1,5 +1,6 @@
 import { useState } from "react";
 import louvreReport from "./researchData/louvreDistance.json";
+import SimilarityDistributionChart, { pairHistogram } from "./SimilarityDistributionChart";
 import InteractiveDistanceChart from "./InteractiveDistanceChart";
 import louvrePermutationFigure from "./researchData/louvrePermutation.svg";
 import "./sentenceDistance.css";
@@ -31,18 +32,13 @@ export default function LouvreDistancePilot({ report = louvreReport,
       <header className="research-intro">
         <p className="research-eyebrow">ASK / badania / pilotaż</p>
         <h2 tabIndex={-1}>Podobieństwo a odległość zdań</h2>
-        <p>Sprawdzamy, czy zdania stojące blisko siebie w artykule są bardziej podobne niż zdania odległe.
-          Jest to pomiar założenia używanego w generatorze, gdzie podobieństwo maleje wraz z odległością.</p>
+        <p>Opisujemy rozkład podobieństwa między zdaniami tego tekstu i jego związek z odległością.</p>
       </header>
 
       <section className="research-section" aria-labelledby="distance-question-title">
-        <h3 id="distance-question-title">Pytanie badawcze i hipotezy</h3>
-        <p>Czy bliskość pozycji zdań w artykule wiąże się z większym podobieństwem semantycznym?
-          Sprawdzamy przede wszystkim, czy średnie podobieństwo bezpośrednich sąsiadów w oryginale
-          jest wyższe niż po losowym przestawieniu tych samych zdań.</p>
-        <p><strong>H0, model odniesienia:</strong> Przy ustalonej treści artykułu kolejność zdań jest losowa - każda permutacja jest jednakowo prawdopodobna. </p>
-        <p><strong>H1:</strong> Oryginalna kolejność zdań wykazuje większe średnie podobieństwo bezpośrednich sąsiadów niż oczekiwane przy losowym uporządkowaniu.
-</p>
+        <h3 id="distance-question-title">Cel i pytanie badawcze</h3>
+        <p>Jak rozkłada się podobieństwo semantyczne między zdaniami tego artykułu
+          i jak wiąże się z odległością między zdaniami?</p>
       </section>
 
       <section className="research-section" aria-labelledby="distance-source-title">
@@ -53,51 +49,23 @@ export default function LouvreDistancePilot({ report = louvreReport,
           i następnego zdania. Podobieństwo to cosinus między wektorami, w zakresie od -1 do 1.</p>
         <p>Odległość 1 oznacza sąsiadów: S1 z S2, S2 z S3 itd.</p><p>Odległość 2: S1 z S3, S2 z S4 itd.
           </p><p>Każdą parę liczymy raz. Pomijamy porównania zdania z samym sobą.</p>
-        <p>Statystyką kontroli jest <code>T = suma sim(Si, Si+1) / (n-1)</code>.
-          Dla {report.sentenceCount} zdań każda kolejność zawiera {report.sentenceCount - 1} par sąsiadów.
-          Ostatniego zdania nie łączymy z pierwszym.</p>
         <dl className="distance-summary">
           <div><dt>Zdania</dt><dd>{report.sentenceCount}</dd></div>
           <div><dt>Unikalne pary</dt><dd>{report.pairCount}</dd></div>
           <div><dt>Średnia dla sąsiadów</dt><dd>{number(report.adjacentMean)}</dd></div>
-          <div><dt>Średnia dla odległości ≥ {report.farDistance}</dt><dd>{number(report.farMean)}</dd></div>
+          <div><dt>Średnia wszystkich par</dt><dd>{number(report.overallMean)}</dd></div>
         </dl>
       </section>
 
+      <section className="research-section">
+        <h3>Rozkład podobieństw par zdań</h3>
+        <SimilarityDistributionChart bins={pairHistogram(report.pairs.map(pair => pair.similarity))} />
+        <p>Słupki pokazują, jaki odsetek wszystkich par zdań ma podobieństwo w danym przedziale.</p>
+      </section>
       <section className="research-section" aria-labelledby="distance-chart-title">
         <h3 id="distance-chart-title">Wyniki według odległości</h3>
         <InteractiveDistanceChart rows={report.distances}
           title={study === "astronauts" ? "Powrót astronautów NASA: podobieństwo zdań" : "Artykuł o Luwrze: podobieństwo zdań"} />
-        <p>W tym artykule średnia dla sąsiadów wynosi {number(report.adjacentMean)},
-          a dla par oddalonych o co najmniej {report.farDistance} zdań {number(report.farMean)}.
-          {report.adjacentMean > report.farMean
-            ? " Sąsiedzi są więc średnio bardziej podobni niż ta grupa odległych par."
-            : " Sąsiedzi nie mają wyższej średniej niż ta grupa odległych par."}
-          {" "}Nie oznacza to, że podobieństwo maleje przy każdym kolejnym odstępie ani że spadek jest liniowy.</p>
-      </section>
-
-      <section className="research-section" aria-labelledby="distance-control-title">
-        <h3 id="distance-control-title">Kontrola kolejności: tasowanie zdań</h3>
-        <p>Wykonano {control.runs} losowych permutacji wszystkich {report.sentenceCount} zdań.
-          Treść zdań i podobieństwa między wszystkimi parami zdań pozostały bez zmian. Po każdym tasowaniu obliczono T dla nowych sąsiadów,
-          korzystając z zapisanej macierzy cosinusów.</p>
-        <p>Kontrola oddziela podobieństwo związane z sąsiedztwem od ogólnego podobieństwa zdań tego samego artykułu.
-          Tasowanie nie zmienia zbioru ani rozkładu wszystkich par. Zmienia to, które pary sąsiadują ze sobą.</p>
-        <figure className="distance-figure">
-          <img src={permutationFigureUrl} alt="Histogram średnich podobieństw sąsiadów z 1000 tasowań. Pionowa linia wskazuje wynik oryginalnej kolejności zdań." />
-        </figure>
-        <dl className="distance-summary">
-          <div><dt>Oryginalna kolejność</dt><dd>{number(control.observed)}</dd></div>
-          <div><dt>Średnia po tasowaniu</dt><dd>{number(control.randomMean)}</dd></div>
-          <div><dt>Tasowania z wynikiem ≥ oryginał</dt><dd>{control.exceedances} / {control.runs}</dd></div>
-        </dl>
-        <p>Przy losowym porządku oczekiwana średnia sąsiadów równa jest średniej wszystkich unikalnych par:
-          {" "}{number(control.expectedRandomMean)}. Oryginał przewyższa ten punkt odniesienia o
-          {" "}{number(control.differenceFromExpected)} jednostki cosinusa.</p>
-        <p>{control.exceedances === 0
-          ? "Żadna z wylosowanych kolejności nie osiągnęła średniej oryginału."
-          : `${control.exceedances} z ${control.runs} losowych kolejności osiągnęło wynik co najmniej taki jak oryginał.`}
-        </p>
       </section>
 
       <section className="research-section" aria-labelledby="distance-pairs-title">
@@ -137,6 +105,32 @@ export default function LouvreDistancePilot({ report = louvreReport,
       <details className="distance-details">
         <summary>Lista zdań użytych w badaniu ({report.sentenceCount})</summary>
         <ol className="distance-sentences">{report.sentences.map((sentence, index) => <li key={index} lang="en">{sentence}</li>)}</ol>
+      </details>
+      <details className="distance-details">
+        <summary>Dodatkowo: porównanie z losową kolejnością</summary>
+        <p>Dodatkowo sprawdzamy, czy średnie podobieństwo bezpośrednich sąsiadów jest wyższe niż po losowym ustawieniu zdań.</p>
+        <p><strong>H0, model odniesienia:</strong> Wszystkie kolejności tych samych zdań traktujemy jako jednakowo prawdopodobne.</p>
+        <p><strong>H1:</strong> Oryginalna kolejność ma większe średnie podobieństwo sąsiadów niż oczekiwane przy losowym uporządkowaniu.</p>
+        <p>Wykonano {control.runs} losowych permutacji wszystkich {report.sentenceCount} zdań.
+          Treść zdań i podobieństwa między wszystkimi parami zdań pozostały bez zmian. Po każdym tasowaniu obliczono średnie podobieństwo nowych sąsiadów,
+          korzystając z zapisanej macierzy cosinusów.</p>
+        <p>Kontrola oddziela podobieństwo związane z sąsiedztwem od ogólnego podobieństwa zdań tego samego artykułu.
+          Tasowanie nie zmienia zbioru ani rozkładu wszystkich par. Zmienia to, które pary sąsiadują ze sobą.</p>
+        <figure className="distance-figure">
+          <img src={permutationFigureUrl} alt="Histogram średnich podobieństw sąsiadów z 1000 tasowań. Pionowa linia wskazuje wynik oryginalnej kolejności zdań." />
+        </figure>
+        <dl className="distance-summary">
+          <div><dt>Oryginalna kolejność</dt><dd>{number(control.observed)}</dd></div>
+          <div><dt>Średnia po tasowaniu</dt><dd>{number(control.randomMean)}</dd></div>
+          <div><dt>Tasowania z wynikiem ≥ oryginał</dt><dd>{control.exceedances} / {control.runs}</dd></div>
+        </dl>
+        <p>Przy losowym porządku oczekiwana średnia sąsiadów równa jest średniej wszystkich unikalnych par:
+          {" "}{number(control.expectedRandomMean)}. Oryginał przewyższa ten punkt odniesienia o
+          {" "}{number(control.differenceFromExpected)} jednostki cosinusa.</p>
+        <p>{control.exceedances === 0
+          ? "Żadna z wylosowanych kolejności nie osiągnęła średniej oryginału."
+          : `${control.exceedances} z ${control.runs} losowych kolejności osiągnęło wynik co najmniej taki jak oryginał.`}
+        </p>
       </details>
     </article>
   );

@@ -1,7 +1,9 @@
+import DistanceDistributionResearch from "./DistanceDistributionResearch";
 import { useEffect, useState } from "react";
 import cohort from "./researchData/diverseLengthDistance.json";
 import astronautsReport from "./researchData/astronautsDistance.json";
 import astronautsPermutationFigure from "./researchData/astronautsPermutation.svg";
+import SimilarityDistributionChart, { pairHistogram } from "./SimilarityDistributionChart";
 import InteractiveDistanceChart from "./InteractiveDistanceChart";
 import LouvreDistancePilot from "./LouvreDistancePilot";
 import "./sentenceDistance.css";
@@ -11,7 +13,6 @@ type ArticleReport = {
   id: string; title: string; sentences: string[]; sentenceCount: number; pairCount: number;
   adjacentMean: number; farMean: number; farDistance: number; similarities: number[];
   distances: Gap[]; truncatedSentenceCount: number;
-  permutation: { observed: number; expectedRandomMean: number; differenceFromExpected: number; runs: number; exceedances: number };
 };
 const number = (value: number) => value.toLocaleString("pl-PL", { minimumFractionDigits: 3, maximumFractionDigits: 3 });
 const integer = (value: number) => value.toLocaleString("pl-PL");
@@ -20,6 +21,7 @@ const assets = `${import.meta.env.BASE_URL}research/sentence-distance/`;
 function ArticleDetails({ report }: { report: ArticleReport }) {
   const [distance, setDistance] = useState(1);
   const row = report.distances[distance - 1];
+  const overallMean = report.similarities.reduce((sum, value) => sum + value, 0) / report.similarities.length;
   // Packed upper triangle: rows i=0..n-2, columns j=i+1..n-1.
   const pairs = Array.from({ length: report.sentenceCount - distance }, (_, i) => {
     const j = i + distance;
@@ -33,10 +35,10 @@ function ArticleDetails({ report }: { report: ArticleReport }) {
       <div><dt>Zdania</dt><dd>{report.sentenceCount}</dd></div>
       <div><dt>Unikalne pary</dt><dd>{integer(report.pairCount)}</dd></div>
       <div><dt>Średnia dla sąsiadów</dt><dd>{number(report.adjacentMean)}</dd></div>
-      <div><dt>Średnia wszystkich par</dt><dd>{number(report.permutation.expectedRandomMean)}</dd></div>
+      <div><dt>Średnia wszystkich par</dt><dd>{number(overallMean)}</dd></div>
     </dl>
-    <p>Oryginalna kolejność różni się od oczekiwanej średniej losowej o {number(report.permutation.differenceFromExpected)}.
-      Dla par oddalonych o co najmniej {report.farDistance} zdań średnia wynosi {number(report.farMean)}.</p>
+    <SimilarityDistributionChart bins={pairHistogram(report.similarities)} />
+    <p>Histogram pokazuje udział wszystkich par zdań w poszczególnych przedziałach podobieństwa tego artykułu.</p>
     <InteractiveDistanceChart rows={report.distances} title="Podobieństwo zdań wybranego artykułu" />
     <label className="distance-selector" htmlFor="sentence-gap">
       Odległość: {distance}. Liczba par: {row.count}.
@@ -53,8 +55,6 @@ function ArticleDetails({ report }: { report: ArticleReport }) {
           <div><dt>S{pair.j + 1}</dt><dd lang="en">{report.sentences[pair.j]}</dd></div></dl>
       </article>;
     })}</div>
-    <p>W {report.permutation.runs} tasowaniach {report.permutation.exceedances} wyników osiągnęło co najmniej średnią oryginału.
-    </p>
     {report.truncatedSentenceCount > 0 && <p>Model skrócił {report.truncatedSentenceCount} zdań przekraczających limit tokenów. Sprawdź je na liście poniżej.</p>}
     <details className="distance-details"><summary>Zdania użyte w badaniu ({report.sentenceCount})</summary>
       <ol className="distance-sentences">{report.sentences.map((sentence, i) => <li key={i} lang="en">{sentence}</li>)}</ol>
@@ -88,7 +88,7 @@ export default function SentenceDistanceResearch() {
     <header className="research-intro">
       <p className="research-eyebrow">ASK / badania</p>
       <h2 tabIndex={-1}>Podobieństwo a odległość zdań</h2>
-      <p>Sprawdzamy, czy zdania stojące blisko siebie w artykule są bardziej podobne niż zdania odległe.
+      <p>Badamy rozkład podobieństwa zdań wewnątrz artykułów, jego związek z odległością oraz różnice między tekstami.
         Badanie korzysta z lokalnego DiverseSumm. Artykuły AP z przesłanych PDF-ów są osobnymi przykładami.</p>
       <label className="distance-selector">Zakres badania
         <select value={view} onChange={event => setView(event.target.value)}>
@@ -101,21 +101,21 @@ export default function SentenceDistanceResearch() {
     {view === "pilot" ? <LouvreDistancePilot key="louvre" /> : view === "astronauts"
       ? <LouvreDistancePilot key="astronauts" report={astronautsReport} permutationFigureUrl={astronautsPermutationFigure} study="astronauts" /> : <>
       <section className="research-section">
-        <h3>Pytanie badawcze i hipotezy</h3>
-        <p>Czy w oryginalnej kolejności zdań średnie podobieństwo bezpośrednich sąsiadów jest wyższe niż po losowym przestawieniu zdań?</p>
-        <p><strong>H0, model odniesienia:</strong> Przy ustalonej treści każdego artykułu kolejność jego zdań jest losowa.
-          Każda permutacja jest jednakowo prawdopodobna; kolejności losujemy niezależnie między artykułami.</p>
-        <p><strong>H1:</strong> Średnie podobieństwo sąsiadów, uśrednione po artykułach, jest wyższe w oryginalnej kolejności niż przy losowym uporządkowaniu.</p>
+        <h3>Cel i pytanie badawcze</h3>
+        <p>Jak rozkłada się podobieństwo semantyczne między zdaniami wewnątrz artykułów
+          i jak wiąże się z odległością między zdaniami?</p>
+        <p>Opisujemy częstość wyników podobieństwa, ich zróżnicowanie między artykułami
+          oraz przebieg średniej dla kolejnych odległości. Tasowanie jest dodatkową kontrolą dotyczącą bezpośrednich sąsiadów.</p>
       </section>
       <section className="research-section">
         <h3>Dane i sposób pomiaru</h3>
         <p>Z lokalnego DiverseSumm wybieramy artykuły mające od {cohort.selection.minSentences} do {cohort.selection.maxSentences} zdań:
           {" "}{corpus.articleCount} tekstów w {corpus.topicCount} grupach tematycznych.
-          Kryterium dotyczy długości, bez wybierania według podobieństw. Tekstów nie skracamy.</p>
+          </p>
         <p>Każde zdanie dostaje osobny embedding MiniLM, bez kontekstu poprzedniego i następnego zdania.
           Liczymy cosinus dla każdej pary zdań wewnątrz tego samego artykułu, raz, bez porównania zdania z samym sobą.</p>
         <p>Odległość 1: S1 z S2, S2 z S3 itd. Odległość 2: S1 z S3, S2 z S4 itd.
-          Ostatniego zdania nie łączymy z pierwszym. T to średnia podobieństw n-1 par sąsiadów w danym tekście.</p>
+          Odległość określa różnicę pozycji zdań w oryginalnym tekście.</p>
         <dl className="distance-summary">
           <div><dt>Artykuły</dt><dd>{corpus.articleCount}</dd></div><div><dt>Grupy tematyczne</dt><dd>{corpus.topicCount}</dd></div>
           <div><dt>Zdania</dt><dd>{integer(corpus.sentenceCount)}</dd></div><div><dt>Pary wewnątrz artykułów</dt><dd>{integer(corpus.pairCount)}</dd></div>
@@ -126,40 +126,9 @@ export default function SentenceDistanceResearch() {
         <InteractiveDistanceChart key={view} rows={corpus.distances.filter(row => row.distance <= corpus.plotMaxDistance)}
           title={`DiverseSumm: artykuły o długości ${cohort.selection.minSentences}-${cohort.selection.maxSentences} zdań`} />
         <p>Najpierw liczymy średnią dla danej odległości osobno w każdym artykule, potem średnią z tych wyników.
-          Każdy artykuł ma taką samą wagę. Pasmo pokazuje 25.-75. percentyl średnich artykułów, nie przedział ufności.</p>
-        <p>Na każdej odległości od 1 do {corpus.plotMaxDistance} uwzględniamy te same {corpus.articleCount} artykułów.
-          Kończymy na długości najkrótszego tekstu minus 1. Maleje liczba par wewnątrz tekstów, ale liczba artykułów pozostaje stała.
-          Wykres nadal nie dowodzi liniowego ani monotonicznego spadku.</p>
-
+          Każdy artykuł ma taką samą wagę. Pasmo pokazuje 25.-75. percentyl średnich artykułów.</p>
       </section>
-      <section className="research-section">
-        <h3>Kontrola kolejności: tasowanie zdań</h3>
-        <p>Tasujemy zdania, żeby sprawdzić, czy sąsiedzi są bardziej podobni dzięki ich kolejności,
-          czy po prostu dlatego, że wszystkie zdania dotyczą tego samego tematu.
-          Po losowym przestawieniu temat i treść artykułu pozostają takie same, ale inne zdania trafiają obok siebie.
-          Jeśli średnie podobieństwo sąsiadów w oryginale jest wyższe niż w losowych kolejnościach,
-          wskazuje to na związek sąsiedztwa z podobieństwem zdań.</p>
-        <p>W każdym artykule wykonano {corpus.permutations} tasowań. Treść zdań i podobieństwa między wszystkimi parami zdań pozostały bez zmian.
-          Po każdym tasowaniu wybieramy nowych sąsiadów z tej samej macierzy podobieństw.</p>
-        <p>Wynik zbiorczy to średnia T po artykułach, z równą wagą każdego tekstu.
-          Jedna próba kontrolna tasuje każdy artykuł osobno i ponownie liczy tę średnią.</p>
-        <figure className="distance-figure"><img src={`${import.meta.env.BASE_URL}research/sentence-distance-cohort/permutation.svg`} alt="Histogram średnich po artykułach przy losowych kolejnościach i wynik oryginalnych kolejności" />
-        </figure>
-        <dl className="distance-summary">
-          <div><dt>Średnia dla sąsiadów w oryginale</dt><dd>{number(control.observed)}</dd></div>
-          <div><dt>Oczekiwana średnia przy tasowaniu</dt><dd>{number(control.expectedRandomMean)}</dd></div>
-          <div><dt>Różnica</dt><dd>{number(control.differenceFromExpected)}</dd></div>
-        </dl>
-        <p>W {control.positiveEffectArticles} z {corpus.articleCount} artykułów sąsiedzi mają wyższą średnią niż oczekiwana przy losowej kolejności.
-          </p>
-        <p>{control.exceedances} z {control.runs} prób kontrolnych osiągnęło wynik co najmniej taki jak oryginał.
-        </p>
-        <h4>Wniosek dotyczący hipotez</h4>
-        <p>{control.observed > control.expectedRandomMean && control.pMonteCarlo <= 0.05
-          ? "Wyniki wspierają H1: w badanej puli artykułów zdania sąsiadujące w oryginalnej kolejności wykazują większe średnie podobieństwo semantyczne niż przy losowym uporządkowaniu zdań."
-          : "Wyniki nie dają wystarczających podstaw do odrzucenia H0 na rzecz H1. Nie oznacza to potwierdzenia H0."}</p>
-        <p>Wniosek dotyczy badanej puli i bezpośrednich sąsiadów. Nie dowodzi, że podobieństwo maleje liniowo wraz z odległością.</p>
-      </section>
+      <DistanceDistributionResearch />
       <section className="research-section">
         <h3>Sprawdzanie konkretnych artykułów</h3>
         <label className="distance-article-selector">Artykuł
@@ -172,10 +141,45 @@ export default function SentenceDistanceResearch() {
       </section>
       <details className="distance-details"><summary>Wyniki dla wszystkich artykułów</summary>
         <div className="research-table-scroll" tabIndex={0} role="region" aria-label="Wyniki artykułów DiverseSumm">
-          <table className="grid research-results-table"><thead><tr><th>Artykuł</th><th>Zdania</th><th>Sąsiedzi</th><th>Losowa kolejność: oczekiwana średnia</th><th>Różnica</th></tr></thead>
-            <tbody>{corpus.articles.map(a => <tr key={a.id}><th>{a.title}</th><td>{a.sentenceCount}</td><td>{number(a.adjacentMean)}</td><td>{number(a.expectedRandomMean)}</td><td>{number(a.effect)}</td></tr>)}</tbody>
+          <table className="grid research-results-table"><thead><tr><th>Artykuł</th><th>Zdania</th><th>Średnia sąsiadów</th><th>Średnia wszystkich par</th><th>Mediana wszystkich par</th><th>Q25 par</th><th>Q75 par</th></tr></thead>
+            <tbody>{corpus.articles.map(a => <tr key={a.id}><th>{a.title}</th><td>{a.sentenceCount}</td><td>{number(a.adjacentMean)}</td><td>{number(a.expectedRandomMean)}</td><td>{number(corpus.distribution.articleSummaries.find(r => r.id === a.id)!.median)}</td>
+              <td>{number(corpus.distribution.articleSummaries.find(r => r.id === a.id)!.q25)}</td><td>{number(corpus.distribution.articleSummaries.find(r => r.id === a.id)!.q75)}</td></tr>)}</tbody>
           </table>
         </div>
+      </details>
+      <details className="distance-details">
+        <summary>Dodatkowo: porównanie z losową kolejnością</summary>
+        <p>Ta część odpowiada na węższe pytanie: czy średnie podobieństwo bezpośrednich sąsiadów
+          jest wyższe w oryginalnym tekście niż przy losowym uporządkowaniu tych samych zdań?</p>
+        <p><strong>H0, model odniesienia:</strong> Dla każdego artykułu traktujemy wszystkie kolejności zdań jako jednakowo prawdopodobne.
+          Kolejności losujemy niezależnie między artykułami.</p>
+        <p><strong>H1:</strong> Średnie podobieństwo sąsiadów, uśrednione po artykułach,
+          jest wyższe w oryginalnej kolejności niż przy losowym uporządkowaniu.</p>
+        <p>Tasujemy zdania, żeby sprawdzić, czy sąsiedzi są bardziej podobni dzięki ich kolejności,
+          czy po prostu dlatego, że wszystkie zdania dotyczą tego samego tematu.
+          Po losowym przestawieniu temat i treść artykułu pozostają takie same, ale inne zdania trafiają obok siebie.
+          Jeśli średnie podobieństwo sąsiadów w oryginale jest wyższe niż w losowych kolejnościach,
+          wskazuje to na związek sąsiedztwa z podobieństwem zdań.</p>
+        <p>W każdym artykule wykonano {corpus.permutations} tasowań. Treść zdań i podobieństwa między wszystkimi parami zdań pozostały bez zmian.
+          Po każdym tasowaniu wybieramy nowych sąsiadów z tej samej macierzy podobieństw.</p>
+        <p>Wynik zbiorczy to średnia podobieństw sąsiadów, uśredniona po artykułach. Każdy tekst ma równą wagę.
+          Jedna próba kontrolna tasuje każdy artykuł osobno i ponownie liczy tę średnią.</p>
+        <figure className="distance-figure"><img src={`${import.meta.env.BASE_URL}research/sentence-distance-cohort/permutation.svg`} alt="Histogram średnich po artykułach przy losowych kolejnościach i wynik oryginalnych kolejności" />
+        </figure>
+        <dl className="distance-summary">
+          <div><dt>Średnia dla sąsiadów w oryginale</dt><dd>{number(control.observed)}</dd></div>
+          <div><dt>Oczekiwana średnia przy tasowaniu</dt><dd>{number(control.expectedRandomMean)}</dd></div>
+          <div><dt>Różnica</dt><dd>{number(control.differenceFromExpected)}</dd></div>
+        </dl>
+        <p>W {control.positiveEffectArticles} z {corpus.articleCount} artykułów sąsiedzi mają wyższą średnią niż oczekiwana przy losowej kolejności.
+          </p>
+        <p>{control.exceedances} z {control.runs} prób kontrolnych osiągnęło wynik co najmniej taki jak oryginał.
+        </p>
+        <h4>Wniosek z kontroli kolejności</h4>
+        <p>{control.observed > control.expectedRandomMean && control.pMonteCarlo <= 0.05
+          ? "Wyniki wspierają H1: w badanej puli artykułów zdania sąsiadujące w oryginalnej kolejności wykazują większe średnie podobieństwo semantyczne niż przy losowym uporządkowaniu zdań."
+          : "Wyniki nie dają wystarczających podstaw do odrzucenia H0 na rzecz H1. Nie oznacza to potwierdzenia H0."}</p>
+        <p>Wniosek dotyczy badanej puli i bezpośrednich sąsiadów. Nie dowodzi, że podobieństwo maleje liniowo wraz z odległością.</p>
       </details>
       <details className="distance-details"><summary>Odtwarzanie badania i metadane</summary>
         <p>Uruchom z katalogu projektu. Skrypt czyta istniejący korpus; nie pobiera ani nie nadpisuje artykułów.</p>

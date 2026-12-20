@@ -13,7 +13,7 @@ const studies: {
   {
     id: "sentence-distance",
     title: "Podobieństwo a odległość zdań",
-    description: "DiverseSumm: podobieństwo sąsiadów i dalszych zdań w wielu artykułach, z kontrolą losowej kolejności.",
+    description: "Rozkład podobieństw par zdań, zależność od odległości i różnice między artykułami DiverseSumm.",
     Report: SentenceDistanceResearch,
   },
   {
