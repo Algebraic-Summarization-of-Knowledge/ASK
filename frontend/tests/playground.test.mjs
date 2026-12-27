@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   CLASS_PLAY_DEFAULTS,
+  SENTENCE_PLAY_DEFAULTS,
   PLAY_DEFAULTS,
   assessPlay,
   balanceClassMix,
-  classDecay,
   cohortExcess,
   createPlayEngine,
   drawCount,
@@ -18,6 +18,7 @@ import {
   scoreFacts,
   windowsOf,
 } from "../src/playgroundModel.ts";
+import { mixDiverseSequences, mixRng } from "../src/diverseMix.ts";
 
 test("windows stay inside one article and a short article is a single window", () => {
   assert.deepEqual(windowsOf(["AF1", "AF2", "AF3", "AF4"], 3), [
@@ -307,11 +308,11 @@ test("benchmark averages the chosen metric over reproducible runs", () => {
   assert.ok(report.means.coverage > 0);
 });
 
-test("class A decays exponentially and class -A is that decay with a minus", () => {
-  assert.equal(classDecay(1, 0, 0.14, 0), 1);
-  const step = Math.exp(-0.14);
-  assert.ok(Math.abs(classDecay(1, 0, 0.14, 1) - step) < 1e-12);
-  const neutral = classDecay(0.25, -0.25, 0.14, 1);
+test("class A draws each pair from its from-to range", () => {
+  assert.equal(CLASS_PLAY_DEFAULTS.docs[0].simFrom, 1);
+  assert.equal(CLASS_PLAY_DEFAULTS.docs[0].simTo, 0);
+  assert.equal(CLASS_PLAY_DEFAULTS.researchNear, 0.47);
+  assert.equal(CLASS_PLAY_DEFAULTS.researchFloor, 0.38);
   const world = generatePlay({
     ...CLASS_PLAY_DEFAULTS,
     docs: [
@@ -320,16 +321,17 @@ test("class A decays exponentially and class -A is that decay with a minus", () 
     ],
     noiseFacts: 4,
     researchIntra: false,
-    lambda: 0.14,
     window: 4,
     randomN: false,
     factsPerSentence: 2,
   }, () => 0.5);
   const sim = (left, right) => world.factSimilarities.get(JSON.stringify([left, right].sort()));
-  assert.ok(Math.abs(sim("AF1", "AF2") - step) < 1e-12);
-  assert.ok(Math.abs(sim("AF1", "XF1") - (-1)) < 1e-12);
-  assert.ok(Math.abs(sim("XF1", "XF2") - (-step)) < 1e-12);
-  assert.ok(Math.abs(sim("BF1", "BF2") - neutral) < 1e-12);
+  assert.ok(Math.abs(sim("AF1", "AF2") - 0.5) < 1e-12);
+  assert.ok(Math.abs(sim("AF1", "AF4") - 0.5) < 1e-12);
+  assert.ok(sim("AF1", "XF1") >= 0 && sim("AF1", "XF1") <= 0.1);
+  assert.ok(sim("AF1", "XF2") >= 0 && sim("AF1", "XF2") <= 0.1);
+  assert.ok(Math.abs(sim("XF1", "XF2") - 0.5) < 1e-12);
+  assert.ok(Math.abs(sim("BF1", "BF2") - 0) < 1e-12);
   assert.ok(sim("AF1", "BF1") >= -0.25 && sim("AF1", "BF1") <= 0.25);
 });
 
@@ -340,8 +342,12 @@ test("research shape keeps class A in a tight band above the topic floor", () =>
   const world = generatePlay({
     ...CLASS_PLAY_DEFAULTS,
     researchIntra: true,
+    researchNear: 0.47,
+    researchFloor: 0.38,
+    researchNearB: 0.47,
+    researchFloorB: 0.38,
     docs: [
-      { id: "A", facts: 4, simFrom: 0.47, simTo: 0.38, inject: 0 },
+      { id: "A", facts: 4, simFrom: 1, simTo: 0, inject: 0 },
       { id: "B", facts: 3, simFrom: 0.25, simTo: -0.25, inject: 0 },
     ],
     noiseFacts: 4,
@@ -352,9 +358,11 @@ test("research shape keeps class A in a tight band above the topic floor", () =>
   const sim = (left, right) => world.factSimilarities.get(JSON.stringify([left, right].sort()));
   assert.ok(Math.abs(sim("AF1", "AF2") - 0.47) < 1e-12);
   assert.ok(sim("AF1", "AF4") < 0.47 && sim("AF1", "AF4") > 0.38);
-  assert.ok(Math.abs(sim("BF1", "BF2") - 0.045) < 1e-12);
-  assert.ok(Math.abs(sim("AF1", "XF1") - (-1)) < 1e-12);
-  assert.ok(Math.abs(sim("AF1", "XF2") - (-0.47)) < 1e-12);
+  assert.ok(Math.abs(sim("BF1", "BF2") - 0.47) < 1e-12);
+  assert.ok(Math.abs(sim("XF1", "XF2") - 0.47) < 1e-12);
+  assert.ok(sim("AF1", "XF1") >= 0 && sim("AF1", "XF1") <= 0.1);
+  assert.ok(sim("AF1", "XF2") >= 0 && sim("AF1", "XF2") <= 0.1);
+  assert.ok(sim("BF1", "XF1") >= 0 && sim("BF1", "XF1") <= 0.1);
   assert.ok(sim("AF1", "BF1") >= -0.25 && sim("AF1", "BF1") <= 0.25);
 });
 
@@ -459,7 +467,75 @@ test("class experiment repeats the same settings and averages the documents", ()
   assert.deepEqual(again.experiments[0].results, report.experiments[0].results);
 });
 
+test("sentence playground keeps one sentence per class unit", () => {
+  const world = generatePlay({
+    ...SENTENCE_PLAY_DEFAULTS,
+    docs: [
+      { id: "A", facts: 4, simFrom: 1, simTo: 0, inject: 0 },
+      { id: "B", facts: 3, simFrom: 0.25, simTo: -0.25, inject: 0 },
+    ],
+    noiseFacts: 4,
+    swapPercent: 0,
+    classMix: { a: 0, negA: 0, b: 100 },
+  }, () => 0.5);
+  assert.equal(world.settings.sentenceUnits, true);
+  assert.ok(world.rowSentences.every((sentence) => sentence.facts.length === 1 && sentence.text === sentence.facts[0].id));
+  assert.ok(world.columnSentences.every((sentence) => sentence.facts.length === 1 && sentence.text === sentence.facts[0].id));
+  assert.deepEqual(world.rowSentences.map((sentence) => sentence.text), ["AS1", "AS2", "AS3", "AS4"]);
+  assert.equal(new Set([...world.rowSentences, ...world.columnSentences].map((sentence) => sentence.id)).size, world.rowSentences.length + world.columnSentences.length);
+  assert.ok(world.columnSentences.some((sentence) => sentence.text.startsWith("BS")));
+  assert.ok(world.columnSentences.some((sentence) => sentence.text.startsWith("XS")));
+  assert.equal(world.rowSentences.length, 4);
+  const report = runClassExperiments({
+    ...SENTENCE_PLAY_DEFAULTS,
+    docs: [
+      { id: "A", facts: 4, simFrom: 1, simTo: 0, inject: 0 },
+      { id: "B", facts: 3, simFrom: 0.25, simTo: -0.25, inject: 0 },
+    ],
+    noiseFacts: 4,
+  }, 1);
+  assert.ok(report.settings.some((line) => line.includes("jedną jednostką")));
+  assert.ok(report.experiments[0].data.includes("Jedno zdanie klasy"));
+  assert.ok(report.means.some((item) => item.label === "Zdania A w dokumencie"));
+});
+
 test("added articles skip the noise letter", () => {
   assert.equal(nextArticleId(["A", "B"]), "C");
   assert.equal(nextArticleId(["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W"]), "Y");
+});
+
+test("diverse mix uses the same 20 percent swap and 60/20/20 rest as the class playground", () => {
+  const sentence = (id) => ({ id, text: id });
+  const poolA = Array.from({ length: 10 }, (_, index) => sentence(`A${index + 1}`));
+  const poolB = Array.from({ length: 10 }, (_, index) => sentence(`B${index + 1}`));
+  const poolX = Array.from({ length: 10 }, (_, index) => sentence(`X${index + 1}`));
+  const mixed = mixDiverseSequences(poolA, poolB, poolX, mixRng(1));
+  assert.equal(mixed.sourceA.length, 10);
+  assert.equal(mixed.mixedB.length, 10);
+  const sourceB = mixed.sourceA.filter((item) => item.id.startsWith("B")).length;
+  const incomingA = mixed.mixedB.filter((item) => item.text.startsWith("A")).length;
+  const incomingX = mixed.mixedB.filter((item) => item.text.startsWith("X")).length;
+  const incomingB = mixed.mixedB.filter((item) => item.text.startsWith("B")).length;
+  assert.equal(sourceB, 2);
+  assert.equal(incomingA, 2 + 5);
+  assert.equal(incomingX, 2);
+  assert.equal(incomingB, 1);
+  assert.equal(new Set([...mixed.sourceA, ...mixed.mixedB].map((item) => item.id)).size, 20);
+});
+
+test("diverse mix without -A keeps 60/20/20 slots and adds no -A sentences", () => {
+  const sentence = (id) => ({ id, text: id });
+  const poolA = Array.from({ length: 10 }, (_, index) => sentence(`A${index + 1}`));
+  const poolB = Array.from({ length: 10 }, (_, index) => sentence(`B${index + 1}`));
+  const mixed = mixDiverseSequences(poolA, poolB, [], mixRng(1));
+  assert.equal(mixed.sourceA.length, 10);
+  assert.equal(mixed.mixedB.length, 8);
+  const sourceB = mixed.sourceA.filter((item) => item.id.startsWith("B")).length;
+  const incomingA = mixed.mixedB.filter((item) => item.text.startsWith("A")).length;
+  const incomingX = mixed.mixedB.filter((item) => item.text.startsWith("X")).length;
+  const incomingB = mixed.mixedB.filter((item) => item.text.startsWith("B")).length;
+  assert.equal(sourceB, 2);
+  assert.equal(incomingA, 2 + 5);
+  assert.equal(incomingX, 0);
+  assert.equal(incomingB, 1);
 });
