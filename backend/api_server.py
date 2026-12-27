@@ -150,6 +150,57 @@ class Handler(BaseHTTPRequestHandler):
 
                 self._write_json(analyze_corpus(CORPUS))
                 return
+            if self.path == "/api/diverse-play":
+                from diverse_play import load_topic
+
+                folder = Path(str(payload.get("folder", ""))).name
+                source = Path(str(payload.get("source", ""))).name
+                others = [Path(str(name)).name for name in payload.get("others", []) if name]
+                if not folder or not source or not others:
+                    raise ValueError("Wybierz dział, artykuł źródłowy i co najmniej jeden pozostały.")
+                self._write_json(
+                    load_topic(
+                        CORPUS,
+                        folder,
+                        source,
+                        others,
+                        mix=bool(payload.get("mix")),
+                        seed=int(payload.get("seed") or 1),
+                        mix_negative=bool(payload.get("mixNegative", True)),
+                    )
+                )
+                return
+            if self.path == "/api/diverse-article-report":
+                from report import save_diverse_article_report
+
+                path = save_diverse_article_report(payload)
+                self._write_bytes(path.read_bytes(), "application/pdf", path.name)
+                return
+            if self.path == "/api/diverse-benchmark-topic":
+                from diverse_play import run_benchmark_topic
+
+                self._write_json(
+                    run_benchmark_topic(
+                        CORPUS,
+                        str(payload.get("folder") or ""),
+                        str(payload.get("sourceMode") or "random"),
+                        int(payload.get("seed") or 1),
+                        payload.get("limits"),
+                        bool(payload.get("context")),
+                    )
+                )
+                return
+            if self.path == "/api/diverse-benchmark-report":
+                from report import save_diverse_benchmark_report
+
+                path = save_diverse_benchmark_report(payload)
+                self._write_bytes(path.read_bytes(), "application/pdf", path.name)
+                return
+            if self.path == "/api/diverse-embed":
+                from diverse_play import embed_sentences
+
+                self._write_json(embed_sentences([str(text) for text in payload.get("texts") or []]))
+                return
             if self.path == "/api/context-weight":
                 from analyze import context_weight
 

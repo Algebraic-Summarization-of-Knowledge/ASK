@@ -1,8 +1,11 @@
+import threading
+
 import numpy as np
 from sentence_transformers import SentenceTransformer
 
 
 _model = None
+_lock = threading.Lock()
 
 
 def _get_model() -> SentenceTransformer:
@@ -20,7 +23,8 @@ def embed_texts(texts: list[str]) -> np.ndarray:
     """Znormalizowane wektory MiniLM. Pusta lista zwraca tablicę (0, 384)."""
     if not texts:
         return np.zeros((0, 384), dtype=np.float32)
-    vectors = _get_model().encode(list(texts), normalize_embeddings=True)
+    with _lock:
+        vectors = _get_model().encode(list(texts), normalize_embeddings=True)
     return np.asarray(vectors, dtype=np.float32)
 
 
@@ -30,18 +34,19 @@ def embed_windows(windows: list[dict]) -> list[dict]:
         return []
 
     model = _get_model()
-    previous_vectors = model.encode(
-        [window["previous"] or "" for window in windows],
-        normalize_embeddings=True,
-    )
-    leading_vectors = model.encode(
-        [window["leading"] for window in windows],
-        normalize_embeddings=True,
-    )
-    next_vectors = model.encode(
-        [window["next"] or "" for window in windows],
-        normalize_embeddings=True,
-    )
+    with _lock:
+        previous_vectors = model.encode(
+            [window["previous"] or "" for window in windows],
+            normalize_embeddings=True,
+        )
+        leading_vectors = model.encode(
+            [window["leading"] for window in windows],
+            normalize_embeddings=True,
+        )
+        next_vectors = model.encode(
+            [window["next"] or "" for window in windows],
+            normalize_embeddings=True,
+        )
 
     embedded_windows = []
     for index, window in enumerate(windows):

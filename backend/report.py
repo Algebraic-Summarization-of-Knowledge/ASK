@@ -285,6 +285,161 @@ def save_class_benchmark_report(payload: dict) -> Path:
     return path
 
 
+def save_diverse_article_report(payload: dict) -> Path:
+    folder = REPORTS / "benchmark"
+    folder.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    path = folder / f"{datetime.now().strftime('%Y%m%d-%H%M%S')}_diversesumm.pdf"
+    pdf = FPDF(format="A4")
+    pdf.set_margins(16, 16, 16)
+    pdf.set_auto_page_break(auto=True, margin=16)
+    regular = Path("C:/Windows/Fonts/arial.ttf")
+    bold = Path("C:/Windows/Fonts/arialbd.ttf")
+    family = "Helvetica"
+    if regular.is_file() and bold.is_file():
+        pdf.add_font("App", "", str(regular))
+        pdf.add_font("App", "B", str(bold))
+        family = "App"
+    pdf.add_page()
+    unicode_ok = family == "App"
+
+    def line_of(value: object) -> str:
+        text = "" if value is None else str(value)
+        return text if unicode_ok else _text(text)
+
+    def block(text: object, size: int = 11, bold: bool = False, gap: float = 1.4) -> None:
+        pdf.set_x(pdf.l_margin)
+        pdf.set_font(family, "B" if bold else "", size)
+        pdf.multi_cell(pdf.epw, 5.5, line_of(text), align="L", new_x="LMARGIN", new_y="NEXT")
+        if gap:
+            pdf.ln(gap)
+
+    def heading(text: str) -> None:
+        pdf.ln(2)
+        block(text, size=13, bold=True, gap=1)
+        pdf.set_draw_color(190, 190, 190)
+        pdf.line(pdf.l_margin, pdf.get_y(), pdf.w - pdf.r_margin, pdf.get_y())
+        pdf.ln(3)
+
+    block("ASK, artykuł z DiverseSumm", size=16, bold=True, gap=2)
+    block(f"Data: {stamp}", size=10, gap=1)
+    block(f"Dział: {payload.get('folder') or ''}", size=10, gap=1)
+    block(f"Źródło: {payload.get('source') or ''}", size=10, gap=1)
+    others = payload.get("others") if isinstance(payload.get("others"), list) else []
+    block("Reszta: " + (", ".join(str(item) for item in others) if others else "brak"), size=10, gap=1)
+    block(
+        "Skala od −1 do 1. Podobieństwo to cosinus zdań MiniLM.",
+        size=10,
+        gap=2,
+    )
+
+    heading("Progi")
+    for line in payload.get("thresholds") or []:
+        block(line, size=10, gap=0.8)
+    heading("Dlaczego te progi")
+    for line in payload.get("why") or []:
+        block(line, size=10, gap=0.8)
+    heading("Podobieństwa")
+    for line in payload.get("stats") or []:
+        block(line, size=10, gap=0.8)
+    heading("Scalanie")
+    for line in payload.get("merge") or []:
+        block(line, size=10, gap=0.8)
+
+    heading("Artykuł")
+    document = payload.get("document") if isinstance(payload.get("document"), list) else []
+    if not document:
+        block("Brak zdań.", size=10)
+    for index, sentence in enumerate(document, start=1):
+        block(f"{index}. {sentence}", size=10, gap=0.8)
+
+    pdf.output(path)
+    return path
+
+
+def save_diverse_benchmark_report(payload: dict) -> Path:
+    folder = REPORTS / "benchmark"
+    folder.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    path = folder / f"{datetime.now().strftime('%Y%m%d-%H%M%S')}_diversesumm_benchmark.pdf"
+    pdf = FPDF(format="A4")
+    pdf.set_margins(16, 16, 16)
+    pdf.set_auto_page_break(auto=True, margin=16)
+    regular = Path("C:/Windows/Fonts/arial.ttf")
+    bold = Path("C:/Windows/Fonts/arialbd.ttf")
+    family = "Helvetica"
+    if regular.is_file() and bold.is_file():
+        pdf.add_font("App", "", str(regular))
+        pdf.add_font("App", "B", str(bold))
+        family = "App"
+    pdf.add_page()
+    unicode_ok = family == "App"
+
+    def line_of(value: object) -> str:
+        text = "" if value is None else str(value)
+        return text if unicode_ok else _text(text)
+
+    def block(text: object, size: int = 11, bold: bool = False, gap: float = 1.4) -> None:
+        pdf.set_x(pdf.l_margin)
+        pdf.set_font(family, "B" if bold else "", size)
+        pdf.multi_cell(pdf.epw, 5.5, line_of(text), align="L", new_x="LMARGIN", new_y="NEXT")
+        if gap:
+            pdf.ln(gap)
+
+    def heading(text: str) -> None:
+        pdf.ln(2)
+        block(text, size=13, bold=True, gap=1)
+        pdf.set_draw_color(190, 190, 190)
+        pdf.line(pdf.l_margin, pdf.get_y(), pdf.w - pdf.r_margin, pdf.get_y())
+        pdf.ln(3)
+
+    block("ASK, benchmark DiverseSumm", size=16, bold=True, gap=2)
+    block(f"Data: {stamp}", size=10, gap=1)
+    block(
+        "Każdy temat scala artykuł źródłowy z pozostałymi artykułami tego tematu. "
+        "Progi i sposób liczenia są te same dla wszystkich tematów.",
+        size=10,
+        gap=2,
+    )
+
+    heading("Ustawienia")
+    for line in payload.get("settings") or []:
+        block(line, size=10, gap=0.8)
+    heading("Dlaczego te progi")
+    for line in payload.get("why") or []:
+        block(line, size=10, gap=0.8)
+
+    heading("Tematy")
+    topics = payload.get("topics") if isinstance(payload.get("topics"), list) else []
+    if not topics:
+        block("Brak tematów.", size=10)
+    for item in topics:
+        if not isinstance(item, dict):
+            continue
+        block(str(item.get("folder") or ""), size=11, bold=True, gap=0.6)
+        for line in item.get("lines") or []:
+            block(line, size=10, gap=0.4)
+        pdf.ln(1)
+
+    heading("Średnie")
+    means = payload.get("means") if isinstance(payload.get("means"), list) else []
+    if not means:
+        block("Brak średnich.", size=10)
+    for item in means:
+        if isinstance(item, dict):
+            block(f"{item.get('label') or ''}: {item.get('value') or ''}", size=11, bold=True, gap=0.8)
+
+    heading("Odczyt przebiegu")
+    notes = payload.get("notes") if isinstance(payload.get("notes"), list) else []
+    if not notes:
+        block("Brak odczytu.", size=10)
+    for line in notes:
+        block(line, size=10, gap=0.8)
+
+    pdf.output(path)
+    return path
+
+
 def _cos(value: object) -> str:
     if value is None:
         return "-"
