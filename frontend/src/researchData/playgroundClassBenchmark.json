@@ -1,0 +1,301 @@
+{
+  "runs": 100,
+  "conditions": [
+    {
+      "id": "losowanie",
+      "label": "Losowanie od–do, progi klas",
+      "runs": 100,
+      "settings": [
+        "Warunek: Losowanie od–do, progi klas.",
+        "Klasa A: 100 faktów, podobieństwo od 1 do 0.",
+        "Klasa B: 100 faktów, podobieństwo od 0.25 do -0.25.",
+        "Klasa −A (X): 100 faktów, podobieństwo wobec innych klas od 0 do 0.1.",
+        "Wewnątrz A, B i −A każda para różnych faktów losuje wagę z zakresu od–do tej klasy. Dla −A ten zakres wewnątrz klasy jest zakresem A. Ten sam fakt ma 1. Pary −A z A albo z B losują się z zakresu −A i nie schodzą poniżej 0.",
+        "Zamiana A ↔ B: 20% faktów A. Te fakty A wchodzą do zbioru B poza skład 100%.",
+        "Pozostałe fakty B: 60% z reszty A, 20% z −A (X), 20% własnych faktów B.",
+        "Okno 10, przesunięcie 1. Liczba faktów w zdaniu jest losowana od 1 do 3. Bez powtórzeń w zdaniu.",
+        "Łączenie podobieństw: Best-match.",
+        "Progi: D [0.9; 1], F [0.5; 0.9], Add [0.1; 0.5], R [-1; 0.1]."
+      ],
+      "means": [
+        {
+          "label": "Pokrycie zdań z faktem A",
+          "value": "87.9%"
+        },
+        {
+          "label": "Fakty A w dokumencie",
+          "value": "79.5%"
+        },
+        {
+          "label": "Fakty B w dokumencie",
+          "value": "28.6"
+        },
+        {
+          "label": "Fakty −A (X) w dokumencie",
+          "value": "25.3"
+        },
+        {
+          "label": "Dokumenty z faktem −A (X)",
+          "value": "100 z 100"
+        },
+        {
+          "label": "Udział klasy A",
+          "value": "56.8%"
+        }
+      ],
+      "aCoverageMean": 0.8789201839003895,
+      "aCoverageMin": 0.7959183673469388,
+      "aFactMean": 0.7947617600406011,
+      "aFactMin": 0.7252747252747253,
+      "bMean": 28.6,
+      "bMedian": 28,
+      "bMax": 33,
+      "negMean": 25.25,
+      "negMedian": 25,
+      "negMax": 35,
+      "negDocs": 100,
+      "purityMean": 0.5675980663141139,
+      "purityMin": 0.5038759689922481,
+      "decisions": {
+        "sourceSentences": 91,
+        "incoming": 182,
+        "finalSentences": 95.1,
+        "maxFacts": 33.6,
+        "maxFactsPeak": 45,
+        "D": 86.3,
+        "F": 11.4,
+        "A": 2.2,
+        "R": 0
+      },
+      "startDecisions": {
+        "D": 32.3,
+        "F": 2.9,
+        "A": 7.7,
+        "R": 57.1
+      },
+      "pdf": "20261220-170657_klasy.pdf"
+    },
+    {
+      "id": "sasiedzi-047",
+      "label": "Sąsiedzi 0,47 i dalej 0,38, progi klas",
+      "runs": 100,
+      "settings": [
+        "Warunek: Sąsiedzi 0,47 i dalej 0,38, progi klas.",
+        "Klasa A: 100 faktów, podobieństwo od 1 do 0.",
+        "Klasa B: 100 faktów, podobieństwo od 0.25 do -0.25.",
+        "Klasa −A (X): 100 faktów, podobieństwo wobec innych klas od 0 do 0.1.",
+        "Wewnątrz A: ten sam fakt 1, sąsiedzi 0.47, dalej 0.38. Wewnątrz B: sąsiedzi 0.47, dalej 0.38. Wewnątrz −A (X): sąsiedzi 0.47, dalej 0.38. Spadek ma kształt nadwyżki z badań i kończy się około 8. pozycji. Pary −A z A albo z B losują się z zakresu −A i nie schodzą poniżej 0.",
+        "Zamiana A ↔ B: 20% faktów A. Te fakty A wchodzą do zbioru B poza skład 100%.",
+        "Pozostałe fakty B: 60% z reszty A, 20% z −A (X), 20% własnych faktów B.",
+        "Okno 10, przesunięcie 1. Liczba faktów w zdaniu jest losowana od 1 do 3. Bez powtórzeń w zdaniu.",
+        "Łączenie podobieństw: Best-match.",
+        "Progi: D [0.9; 1], F [0.5; 0.9], Add [0.1; 0.5], R [-1; 0.1]."
+      ],
+      "means": [
+        {
+          "label": "Pokrycie zdań z faktem A",
+          "value": "82.8%"
+        },
+        {
+          "label": "Fakty A w dokumencie",
+          "value": "100.0%"
+        },
+        {
+          "label": "Fakty B w dokumencie",
+          "value": "28.6"
+        },
+        {
+          "label": "Fakty −A (X) w dokumencie",
+          "value": "88.3"
+        },
+        {
+          "label": "Dokumenty z faktem −A (X)",
+          "value": "100 z 100"
+        },
+        {
+          "label": "Udział klasy A",
+          "value": "43.2%"
+        }
+      ],
+      "aCoverageMean": 0.8278561708223426,
+      "aCoverageMin": 0.7297297297297297,
+      "aFactMean": 1,
+      "aFactMin": 1,
+      "bMean": 28.6,
+      "bMedian": 28,
+      "bMax": 33,
+      "negMean": 88.25,
+      "negMedian": 88.5,
+      "negMax": 95,
+      "negDocs": 100,
+      "purityMean": 0.43211146831995834,
+      "purityMin": 0.4095238095238095,
+      "decisions": {
+        "sourceSentences": 91,
+        "incoming": 182,
+        "finalSentences": 104.7,
+        "maxFacts": 54.9,
+        "maxFactsPeak": 94,
+        "D": 34.1,
+        "F": 58.4,
+        "A": 7.5,
+        "R": 0
+      },
+      "startDecisions": {
+        "D": 8.9,
+        "F": 16.1,
+        "A": 17.9,
+        "R": 57.1
+      },
+      "pdf": "20261220-170723_klasy.pdf"
+    },
+    {
+      "id": "sasiedzi-070",
+      "label": "Sąsiedzi 0,70 i dalej 0,55, progi klas",
+      "runs": 100,
+      "settings": [
+        "Warunek: Sąsiedzi 0,70 i dalej 0,55, progi klas.",
+        "Klasa A: 100 faktów, podobieństwo od 1 do 0.",
+        "Klasa B: 100 faktów, podobieństwo od 0.25 do -0.25.",
+        "Klasa −A (X): 100 faktów, podobieństwo wobec innych klas od 0 do 0.1.",
+        "Wewnątrz A: ten sam fakt 1, sąsiedzi 0.7, dalej 0.55. Wewnątrz B: sąsiedzi 0.7, dalej 0.55. Wewnątrz −A (X): sąsiedzi 0.7, dalej 0.55. Spadek ma kształt nadwyżki z badań i kończy się około 8. pozycji. Pary −A z A albo z B losują się z zakresu −A i nie schodzą poniżej 0.",
+        "Zamiana A ↔ B: 20% faktów A. Te fakty A wchodzą do zbioru B poza skład 100%.",
+        "Pozostałe fakty B: 60% z reszty A, 20% z −A (X), 20% własnych faktów B.",
+        "Okno 10, przesunięcie 1. Liczba faktów w zdaniu jest losowana od 1 do 3. Bez powtórzeń w zdaniu.",
+        "Łączenie podobieństw: Best-match.",
+        "Progi: D [0.9; 1], F [0.5; 0.9], Add [0.1; 0.5], R [-1; 0.1]."
+      ],
+      "means": [
+        {
+          "label": "Pokrycie zdań z faktem A",
+          "value": "91.8%"
+        },
+        {
+          "label": "Fakty A w dokumencie",
+          "value": "99.8%"
+        },
+        {
+          "label": "Fakty B w dokumencie",
+          "value": "28.2"
+        },
+        {
+          "label": "Fakty −A (X) w dokumencie",
+          "value": "85.7"
+        },
+        {
+          "label": "Dokumenty z faktem −A (X)",
+          "value": "100 z 100"
+        },
+        {
+          "label": "Udział klasy A",
+          "value": "43.8%"
+        }
+      ],
+      "aCoverageMean": 0.9178021978021973,
+      "aCoverageMin": 0.8571428571428571,
+      "aFactMean": 0.9979943575749189,
+      "aFactMin": 0.9880952380952381,
+      "bMean": 28.24,
+      "bMedian": 28,
+      "bMax": 33,
+      "negMean": 85.72,
+      "negMedian": 85,
+      "negMax": 94,
+      "negDocs": 100,
+      "purityMean": 0.43778463291315733,
+      "purityMin": 0.41148325358851673,
+      "decisions": {
+        "sourceSentences": 91,
+        "incoming": 182,
+        "finalSentences": 91,
+        "maxFacts": 99.5,
+        "maxFactsPeak": 117,
+        "D": 39.5,
+        "F": 60.5,
+        "A": 0,
+        "R": 0
+      },
+      "startDecisions": {
+        "D": 9.9,
+        "F": 30.7,
+        "A": 2.4,
+        "R": 57.1
+      },
+      "pdf": "20261220-170753_klasy.pdf"
+    },
+    {
+      "id": "progi-diversesumm",
+      "label": "Sąsiedzi 0,47 i dalej 0,38, progi DiverseSumm",
+      "runs": 100,
+      "settings": [
+        "Warunek: Sąsiedzi 0,47 i dalej 0,38, progi DiverseSumm.",
+        "Klasa A: 100 faktów, podobieństwo od 1 do 0.",
+        "Klasa B: 100 faktów, podobieństwo od 0.25 do -0.25.",
+        "Klasa −A (X): 100 faktów, podobieństwo wobec innych klas od 0 do 0.1.",
+        "Wewnątrz A: ten sam fakt 1, sąsiedzi 0.47, dalej 0.38. Wewnątrz B: sąsiedzi 0.47, dalej 0.38. Wewnątrz −A (X): sąsiedzi 0.47, dalej 0.38. Spadek ma kształt nadwyżki z badań i kończy się około 8. pozycji. Pary −A z A albo z B losują się z zakresu −A i nie schodzą poniżej 0.",
+        "Zamiana A ↔ B: 20% faktów A. Te fakty A wchodzą do zbioru B poza skład 100%.",
+        "Pozostałe fakty B: 60% z reszty A, 20% z −A (X), 20% własnych faktów B.",
+        "Okno 10, przesunięcie 1. Liczba faktów w zdaniu jest losowana od 1 do 3. Bez powtórzeń w zdaniu.",
+        "Łączenie podobieństw: Best-match.",
+        "Progi: D [0.9; 1], F [0.55; 0.9], Add [0.28; 0.55], R [0; 0.28]."
+      ],
+      "means": [
+        {
+          "label": "Pokrycie zdań z faktem A",
+          "value": "82.7%"
+        },
+        {
+          "label": "Fakty A w dokumencie",
+          "value": "100.0%"
+        },
+        {
+          "label": "Fakty B w dokumencie",
+          "value": "28.6"
+        },
+        {
+          "label": "Fakty −A (X) w dokumencie",
+          "value": "88.3"
+        },
+        {
+          "label": "Dokumenty z faktem −A (X)",
+          "value": "100 z 100"
+        },
+        {
+          "label": "Udział klasy A",
+          "value": "43.2%"
+        }
+      ],
+      "aCoverageMean": 0.8271525988476658,
+      "aCoverageMin": 0.7297297297297297,
+      "aFactMean": 1,
+      "aFactMin": 1,
+      "bMean": 28.6,
+      "bMedian": 28,
+      "bMax": 33,
+      "negMean": 88.25,
+      "negMedian": 88.5,
+      "negMax": 95,
+      "negDocs": 100,
+      "purityMean": 0.43211146831995834,
+      "purityMin": 0.4095238095238095,
+      "decisions": {
+        "sourceSentences": 91,
+        "incoming": 182,
+        "finalSentences": 105.5,
+        "maxFacts": 52.9,
+        "maxFactsPeak": 94,
+        "D": 34.1,
+        "F": 58,
+        "A": 8,
+        "R": 0
+      },
+      "startDecisions": {
+        "D": 8.9,
+        "F": 15.3,
+        "A": 17.5,
+        "R": 58.3
+      },
+      "pdf": "20261220-170820_klasy.pdf"
+    }
+  ]
+}
