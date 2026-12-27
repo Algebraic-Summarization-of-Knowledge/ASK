@@ -2,6 +2,9 @@
 import ContextWeight from "./ContextWeight";
 import SentenceDistanceResearch from "./SentenceDistanceResearch";
 import ModelComparisonResearch from "./ModelComparisonResearch";
+import PlaygroundPdfResearch from "./PlaygroundPdfResearch";
+import PlaygroundClassResearch from "./PlaygroundClassResearch";
+import PlaygroundCompareResearch from "./PlaygroundCompareResearch";
 
 // Add each study here with its own report component.
 const studies: {
@@ -28,6 +31,24 @@ const studies: {
     title: "Ustalenie progu okien kontekstowych",
     description: "Wagi previous, lead i next oraz próg Youdena z sześciu badań.",
     Report: ContextWeight,
+  },
+  {
+    id: "playground-pdf",
+    title: "Playground na PDF-ach DiverseSumm",
+    description: "Pełne przebiegi playgroundu na 50 tematach: progi, decyzje scalania i to, co zostaje w złożonym tekście.",
+    Report: PlaygroundPdfResearch,
+  },
+  {
+    id: "playground-classes",
+    title: "Playground klas na PDF-ach",
+    description: "Cztery przebiegi po 100 dokumentów: losowanie, pas sąsiedztwa, progi i porównanie z DiverseSumm.",
+    Report: PlaygroundClassResearch,
+  },
+  {
+    id: "playground-compare",
+    title: "Porównanie faktów, zdań i DiverseSumm",
+    description: "Progi klas na trzech playgroundach: pokrycie zdań klasy A, klasa B, klasa −A i udział A.",
+    Report: PlaygroundCompareResearch,
   },
 ];
 

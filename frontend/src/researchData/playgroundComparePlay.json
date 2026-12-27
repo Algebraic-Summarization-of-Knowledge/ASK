@@ -1,0 +1,53 @@
+{
+  "runs": 100,
+  "conditions": [
+    {
+      "id": "fakty-klasy",
+      "label": "Playground faktów, progi klas",
+      "system": "fakty",
+      "thresholds": "klasy",
+      "runs": 100,
+      "aCoverageMean": 0.8789201839003895,
+      "aCoverageMin": 0.7959183673469388,
+      "aUnitMean": 0.7947617600406011,
+      "bMean": 28.6,
+      "bSeenMean": 28.6,
+      "negMean": 25.25,
+      "negSeenMean": 88.25,
+      "negDocs": 100,
+      "purityMean": 0.5675980663141139,
+      "purityMin": 0.5038759689922481,
+      "finalSentences": 95.09,
+      "decisions": {
+        "D": 86.32967032967034,
+        "F": 11.42307692307693,
+        "A": 2.247252747252748,
+        "R": 0
+      }
+    },
+    {
+      "id": "zdania-klasy",
+      "label": "Playground zdań, progi klas",
+      "system": "zdania",
+      "thresholds": "klasy",
+      "runs": 100,
+      "aCoverageMean": 0.6896551724137935,
+      "aCoverageMin": 0.6896551724137931,
+      "aUnitMean": 0.7999999999999985,
+      "bMean": 36,
+      "bSeenMean": 36,
+      "negMean": 0,
+      "negSeenMean": 100,
+      "negDocs": 0,
+      "purityMean": 0.6896551724137935,
+      "purityMin": 0.6896551724137931,
+      "finalSentences": 116,
+      "decisions": {
+        "D": 34,
+        "F": 0,
+        "A": 8,
+        "R": 58
+      }
+    }
+  ]
+}
