@@ -1,9 +1,11 @@
 import { useMemo, useState } from "react";
 import Button from "./components/Button";
+import PlayDiverse from "./PlayDiverse";
 import PlayProcess from "./PlayProcess";
 import PlaySettingsForm from "./PlaySettingsForm";
 import {
   CLASS_PLAY_DEFAULTS,
+  SENTENCE_PLAY_DEFAULTS,
   alignmentOf,
   assessPlay,
   intraClass,
@@ -26,7 +28,25 @@ function cut(value: number): string {
 }
 
 export default function Playground({ hidden = false }: { hidden?: boolean }) {
-  const [settings, setSettings] = useState<PlaySettings>(CLASS_PLAY_DEFAULTS);
+  const [view, setView] = useState<"classes" | "diverse" | "sentences">("classes");
+  return (
+    <section className="panel wide playground" hidden={hidden}>
+      <div className="play-sub" role="tablist" aria-label="Rodzaj playgroundu">
+        <button type="button" role="tab" aria-selected={view === "classes"} className={view === "classes" ? "is-on" : ""} onClick={() => setView("classes")}>Klasy</button>
+        <button type="button" role="tab" aria-selected={view === "diverse"} className={view === "diverse" ? "is-on" : ""} onClick={() => setView("diverse")}>DiverseSumm</button>
+        <button type="button" role="tab" aria-selected={view === "sentences"} className={view === "sentences" ? "is-on" : ""} onClick={() => setView("sentences")}>Zdania</button>
+      </div>
+      {view === "diverse" ? <PlayDiverse /> : null}
+      {view === "sentences" ? <ClassPlay defaults={SENTENCE_PLAY_DEFAULTS} heading="Playground zdań" /> : null}
+      <div hidden={view !== "classes"}>
+        <ClassPlay defaults={CLASS_PLAY_DEFAULTS} heading="Playground symboliczny" />
+      </div>
+    </section>
+  );
+}
+
+function ClassPlay({ defaults, heading }: { defaults: PlaySettings; heading: string }) {
+  const [settings, setSettings] = useState<PlaySettings>(defaults);
   const [world, setWorld] = useState<PlayWorld | null>(null);
   const [labeled, setLabeled] = useState(false);
   const [generation, setGeneration] = useState(0);
@@ -78,40 +98,55 @@ export default function Playground({ hidden = false }: { hidden?: boolean }) {
     setSettings(next);
   }
 
+  const sentences = settings.sentenceUnits === true;
   return (
-    <section className="panel wide playground" hidden={hidden}>
+    <>
       <header className="play-heading">
-        <h2>Playground symboliczny</h2>
+        <h2>{heading}</h2>
       </header>
       <details className="play-help">
         <summary>Jak to działa?</summary>
         <div className="play-help-body">
           <ol className="play-process">
             <li>
-              <strong>Klasy.</strong> A to fakty pozytywne (AF1, AF2…), źródło artykułu. B to fakty neutralne (BF1…).
-              −A to negacja A (XF1…). A ma zostać w artykule, B lepiej pominąć, −A ma zniknąć.
+              <strong>Klasy.</strong> {sentences
+                ? "A to zdania pozytywne (AS1, AS2…), źródło artykułu. B to zdania neutralne (BS1…). −A to osobna klasa zdań (XS1…)."
+                : "A to fakty pozytywne (AF1, AF2…), źródło artykułu. B to fakty neutralne (BF1…). −A to osobna klasa (XF1…)."}
+              {" "}A ma zostać w artykule, B lepiej pominąć, −A ma zniknąć.
             </li>
             <li>
-              <strong>Podobieństwa faktów.</strong> W klasie A i B albo działa lambda,
-              „do” + („od” − „do”) · e^(−λ|i−j|), albo średnia z badań DiverseSumm.
-              Klasa −A dostaje tę wagę ze znakiem minus, także w parze z faktem A o tym samym numerze.
-              Pary A z B losujemy z zakresu B, pary B z −A z zakresu −A.
-              Ten sam fakt ma wagę 1. Raz ustalone wagi nie zmieniają się podczas scalania.
+              <strong>{sentences ? "Podobieństwa zdań." : "Podobieństwa faktów."}</strong> Podobieństwo od–do losuje wagę każdej pary różnych {sentences ? "zdań" : "faktów"} w klasie.
+              Sąsiedzi i dalej stoją obok i włączają się razem z kształtem z badań.
+              Wewnątrz −A sąsiedzi mają własne pole, bazowo 0,47, tak jak w A i w B.
+              Pary −A z A albo z B losujemy z zakresu −A i nie schodzą one poniżej 0.
+              Pary A z B losujemy z zakresu B.
+              Ta sama jednostka ma wagę 1. Raz ustalone wagi nie zmieniają się podczas scalania.
             </li>
             <li>
-              <strong>Okna i zdania.</strong> Okno przesuwa się o ustawiony krok. Krok 1 i okno 10 dają zakresy 0–9, 1–10, 2–11.
-              Okno nie wychodzi poza klasę.
-              Z każdego okna powstaje jedno zdanie. Przy włączonym losowaniu ma od 1 do n faktów, więc zdania mają różne długości.
-              Bez losowania każde zdanie ma dokładnie n faktów, o ile tyle mieści się w oknie.
-              Bez powtórzeń każdy fakt jest w zdaniu co najwyżej raz. Z powtórzeniami ten sam fakt może wejść kilka razy.
-              Krótsza klasa tworzy jedno okno.
+              {sentences ? (
+                <>
+                  <strong>Jedno zdanie.</strong> Każda jednostka klasy jest jednym zdaniem. Nie ma okna i nie ma kilku faktów w zdaniu.
+                  Zdanie AS1 jest całym zdaniem klasy A o numerze 1.
+                </>
+              ) : (
+                <>
+                  <strong>Okna i zdania.</strong> Okno przesuwa się o ustawiony krok. Krok 1 i okno 10 dają zakresy 0–9, 1–10, 2–11.
+                  Okno nie wychodzi poza klasę.
+                  Z każdego okna powstaje jedno zdanie. Przy włączonym losowaniu ma od 1 do n faktów, więc zdania mają różne długości.
+                  Bez losowania każde zdanie ma dokładnie n faktów, o ile tyle mieści się w oknie.
+                  Bez powtórzeń każdy fakt jest w zdaniu co najwyżej raz. Z powtórzeniami ten sam fakt może wejść kilka razy.
+                  Krótsza klasa tworzy jedno okno.
+                </>
+              )}
             </li>
             <li>
-              <strong>Dwie tabele.</strong> Pierwsza pokazuje wagi faktów A względem faktów B i −A.
+              <strong>Dwie tabele.</strong> Pierwsza pokazuje wagi {sentences ? "zdań" : "faktów"} A względem {sentences ? "zdań" : "faktów"} B i −A.
               Druga porównuje gotowe zdania. W obu wiersze należą do klasy A, a kolumny do klasy B i klasy −A.
             </li>
             <li>
-              <strong>Jak zdanie dostaje jedną liczbę.</strong> Wszystkie pary to średnia każdej kombinacji faktów.
+              <strong>Jak zdanie dostaje jedną liczbę.</strong> {sentences
+                ? "Zdanie ma jedną jednostkę, więc wszystkie pary, best-match i skojarzenie dają tę samą wagę."
+                : "Wszystkie pary to średnia każdej kombinacji faktów."}
               Tę samą liczbę daje średnia po wszystkich permutacjach dopasowań.
               Best-Match dla każdego faktu przychodzącego bierze tylko maksimum i te maksima uśrednia.
               Ten sam fakt źródła może wygrać kilka razy, więc jedno trafienie podbija całe zdanie, często aż do D.
@@ -125,7 +160,7 @@ export default function Playground({ hidden = false }: { hidden?: boolean }) {
             <li>
               <strong>Scalanie.</strong> Dla każdego zdania przychodzącego wybieramy najlepsze dopasowanie do aktualnego źródła.
               Kopiec ustala kolejność: najpierw D, potem F, Add i na końcu R. W tej samej klasie wygrywa większe podobieństwo.
-              D usuwa zdanie z kolejki, F łączy jego fakty ze zdaniem źródła, Add wstawia osobne zdanie zaraz za zdaniem, z którym zostało połączone, a R odrzuca je.
+              D usuwa zdanie z kolejki, F łączy je ze zdaniem źródła, Add wstawia osobne zdanie zaraz za zdaniem, z którym zostało połączone, a R odrzuca je.
               Po fuzji mogą pojawić się nowe D, więc wracają na początek kolejki.
             </li>
             <li>
@@ -208,7 +243,7 @@ export default function Playground({ hidden = false }: { hidden?: boolean }) {
           <SentenceCatalog world={world} />
           <div className="play-scroll">
             <table className="grid summary play-similarity">
-              <caption>Fakty — wiersze: klasa A, kolumny: klasa B i klasa −A</caption>
+              <caption>{sentences ? "Zdania" : "Fakty"} — wiersze: klasa A, kolumny: klasa B i klasa −A</caption>
               <thead>
                 <tr>
                   <th>Y / X</th>
@@ -260,7 +295,7 @@ export default function Playground({ hidden = false }: { hidden?: boolean }) {
       {world ? <DocumentAssessment world={world} /> : null}
       {world ? <TargetReadout world={world} /> : null}
       <SimilarityModel settings={settings} world={world} />
-    </section>
+    </>
   );
 }
 
@@ -279,6 +314,7 @@ function AlignmentText({ links }: { links: FactLink[] }) {
 }
 
 function SentenceCatalog({ world }: { world: PlayWorld }) {
+  const sentences = world.settings.sentenceUnits === true;
   const calls = world.columnSentences.map((sentence, column) => {
     let rowIndex = 0;
     for (let row = 1; row < world.rowSentences.length; row += 1) {
@@ -323,10 +359,10 @@ function SentenceCatalog({ world }: { world: PlayWorld }) {
           <thead>
             <tr>
               <th>Zdanie</th>
-              <th>Fakty</th>
+              <th>{sentences ? "Zdanie klasy" : "Fakty"}</th>
               <th>Źródło</th>
               <th>Wynik</th>
-              <th>Dopasowanie faktów</th>
+              <th>{sentences ? "Dopasowanie zdań" : "Dopasowanie faktów"}</th>
             </tr>
           </thead>
           <tbody>
@@ -354,13 +390,15 @@ function percent(part: number, total: number): string {
 function TargetReadout({ world }: { world: PlayWorld }) {
   const picture: TargetPicture = useMemo(() => pictureOf(world), [world]);
   const display = world.settings.display;
+  const sentences = world.settings.sentenceUnits === true;
+  const unit = sentences ? "zdań" : "faktów";
   const lines = [
-    display.aCoverage ? `Pokrycie zdań klasy A: ${percent(picture.aSentences, picture.sentences)} zdań dokumentu zawiera fakt A. Fakty A: ${percent(picture.aFacts, picture.aFactsSeen)}.` : "",
-    display.bEntered ? `Ile B weszło: ${picture.bFacts} z ${picture.bFactsSeen} faktów B obecnych w zdaniach.` : "",
+    display.aCoverage ? `Pokrycie zdań klasy A: ${percent(picture.aSentences, picture.sentences)} zdań dokumentu zawiera ${sentences ? "zdanie" : "fakt"} A. ${sentences ? "Zdania" : "Fakty"} A: ${percent(picture.aFacts, picture.aFactsSeen)}.` : "",
+    display.bEntered ? `Ile B weszło: ${picture.bFacts} z ${picture.bFactsSeen} ${unit} B obecnych w zdaniach.` : "",
     display.negA ? (picture.negAFacts === 0
-      ? "Z klasy −A (X) nie wszedł żaden fakt."
-      : `Z klasy −A (X) weszło ${picture.negAFacts} z ${picture.negASeen} faktów.`) : "",
-    display.purity ? `Udział klasy A: ${percent(picture.aFacts, picture.finalFacts)} faktów dokumentu.` : "",
+      ? (sentences ? "Z klasy −A (X) nie weszło żadne zdanie." : "Z klasy −A (X) nie wszedł żaden fakt.")
+      : `Z klasy −A (X) weszło ${picture.negAFacts} z ${picture.negASeen} ${unit}.`) : "",
+    display.purity ? `Udział klasy A: ${percent(picture.aFacts, picture.finalFacts)} ${unit} dokumentu.` : "",
   ].filter((line) => line.length > 0);
   if (lines.length === 0) return null;
   return (
@@ -379,10 +417,23 @@ function SimilarityModel({ settings, world }: { settings: PlaySettings; world: P
   const classA = settings.docs.find((doc) => doc.id === "A") ?? CLASS_PLAY_DEFAULTS.docs[0];
   const classB = settings.docs.find((doc) => doc.id === "B") ?? CLASS_PLAY_DEFAULTS.docs[1];
   const fromResearch = settings.researchIntra === true;
-  const near = intraClass(fromResearch, classA.simFrom, classA.simTo, settings.lambda, 1);
-  const far = intraClass(fromResearch, classA.simFrom, classA.simTo, settings.lambda, 8);
-  const nearB = intraClass(fromResearch, classB.simFrom, classB.simTo, settings.lambda, 1, true);
-  const sampled = world?.factSimilarities.get(JSON.stringify(["AF1", "BF1"].sort()));
+  const researchNear = Number.isFinite(settings.researchNear) ? settings.researchNear : CLASS_PLAY_DEFAULTS.researchNear;
+  const researchFloor = Number.isFinite(settings.researchFloor) ? settings.researchFloor : CLASS_PLAY_DEFAULTS.researchFloor;
+  const researchNearB = Number.isFinite(settings.researchNearB) ? settings.researchNearB : CLASS_PLAY_DEFAULTS.researchNearB;
+  const researchFloorB = Number.isFinite(settings.researchFloorB) ? settings.researchFloorB : CLASS_PLAY_DEFAULTS.researchFloorB;
+  const researchNearX = Number.isFinite(settings.researchNearX) ? settings.researchNearX : CLASS_PLAY_DEFAULTS.researchNearX;
+  const researchFloorX = Number.isFinite(settings.researchFloorX) ? settings.researchFloorX : CLASS_PLAY_DEFAULTS.researchFloorX;
+  const near = intraClass(true, researchNear, researchFloor, settings.lambda, 1);
+  const far = intraClass(true, researchNear, researchFloor, settings.lambda, 8);
+  const nearB = intraClass(true, researchNearB, researchFloorB, settings.lambda, 1);
+  const nearX = Math.max(0, intraClass(true, researchNearX, researchFloorX, settings.lambda, 1));
+  const farX = Math.max(0, intraClass(true, researchNearX, researchFloorX, settings.lambda, 8));
+  const sentences = settings.sentenceUnits === true;
+  const a1 = sentences ? "AS1" : "AF1";
+  const a2 = sentences ? "AS2" : "AF2";
+  const b1 = sentences ? "BS1" : "BF1";
+  const sampled = world?.factSimilarities.get(JSON.stringify([a1, b1].sort()));
+  const sampledA = world?.factSimilarities.get(JSON.stringify([a1, a2].sort()));
   return (
     <section className="play-card" aria-labelledby="play-model-title">
       <header className="play-heading">
@@ -390,29 +441,30 @@ function SimilarityModel({ settings, world }: { settings: PlaySettings; world: P
       </header>
       <p>
         W gotowym artykule zostają wagi ustalone przy generowaniu. Scalanie ich nie losuje ponownie.
-        Zdanie jest zbiorem faktów, a jego liczba wobec innego zdania powstaje z tych wag wybranym sposobem:
-        średnią wszystkich par, best-match albo skojarzeniem.
+        {sentences
+          ? "Każde zdanie jest jedną jednostką klasy. Jego liczba wobec innego zdania jest wagą tej pary."
+          : "Zdanie jest zbiorem faktów, a jego liczba wobec innego zdania powstaje z tych wag wybranym sposobem: średnią wszystkich par, best-match albo skojarzeniem."}
       </p>
       <ul className="play-notes">
-        <li>Ten sam fakt ma wagę 1.</li>
+        <li>Ta sama jednostka ma wagę 1.</li>
         <li>
           {fromResearch
-            ? `W klasie A sąsiedzi mają ${near.toFixed(2)}, a od około 8. pozycji waga zostaje ${far.toFixed(2)}. W klasie B sąsiedzi mają ${nearB.toFixed(2)} i też szybko stają w miejscu. Kształt spadku jest nadwyżką z badań nad poziomem tematu.`
-            : `Dwa fakty klasy A o numerach i oraz j mają wagę „do” + („od” − „do”) · e^(−λ|i−j|). Przy λ = ${settings.lambda} i zakresie ${classA.simFrom}…${classA.simTo} sąsiedzi mają ${near.toFixed(2)}, a odległość 5 ma ${far.toFixed(2)}. W klasie B sąsiedzi mają ${intraClass(false, classB.simFrom, classB.simTo, settings.lambda, 1).toFixed(2)}, bo zakres to ${classB.simFrom}…${classB.simTo}.`}
+            ? `W klasie A sąsiedzi mają ${near.toFixed(2)}, a od około 8. pozycji waga zostaje ${far.toFixed(2)}. W klasie B sąsiedzi mają ${nearB.toFixed(2)}. W klasie −A sąsiedzi mają ${nearX.toFixed(2)}, a dalej ${farX.toFixed(2)}. Kształt spadku jest nadwyżką z badań nad poziomem tematu.`
+            : `Każda para różnych ${sentences ? "zdań" : "faktów"} klasy A losuje wagę z ${classA.simFrom}…${classA.simTo}${sampledA === undefined ? "" : ` (${a1}–${a2} w tym losowaniu: ${sampledA.toFixed(2)})`}. Klasa B losuje z ${classB.simFrom}…${classB.simTo}. Wewnątrz −A losowanie idzie z zakresu klasy A.`}
         </li>
         <li>
-          Fakt A i fakt −A (X) o tej samej odległości indeksów dostają wagę wewnątrz klasy A ze znakiem minus.
-          Ten sam numer ma {( -intraClass(fromResearch, classA.simFrom, classA.simTo, settings.lambda, 0)).toFixed(2)}, sąsiedzi mają {( -near).toFixed(2)}.
+          {sentences ? "Zdanie" : "Fakt"} A i {sentences ? "zdanie" : "fakt"} −A (X) dostają jedną liczbę z zakresu {Math.max(0, settings.noiseFrom)}…{Math.max(0, settings.noiseTo)}.
+          Ten sam numer nie oznacza tej samej jednostki, więc para nie dostaje 1 ani wartości ujemnej.
         </li>
         <li>
-          Fakt A i fakt B dostają jedną liczbę wylosowaną z zakresu klasy B
-          {sampled === undefined ? "." : ` (AF1–BF1 w tym losowaniu: ${sampled.toFixed(2)}).`}
+          {sentences ? "Zdanie" : "Fakt"} A i {sentences ? "zdanie" : "fakt"} B dostają jedną liczbę wylosowaną z zakresu klasy B
+          {sampled === undefined ? "." : ` (${a1}–${b1} w tym losowaniu: ${sampled.toFixed(2)}).`}
           {" "}
-          Fakt B i fakt −A (X) dostają jedną liczbę z zakresu {settings.noiseFrom}…{settings.noiseTo}.
+          {sentences ? "Zdanie" : "Fakt"} B i {sentences ? "zdanie" : "fakt"} −A (X) dostają jedną liczbę z tego samego zakresu −A.
         </li>
         <li>
-          Fuzja dokłada fakty do istniejącego zdania, więc kolejne porównania widzą większy zbiór.
-          Add wstawia całe zdanie bezpośrednio za zdaniem, z którym zostało połączone, i nie miesza ich faktów.
+          Fuzja dokłada {sentences ? "zdanie" : "fakty"} do istniejącego zdania, więc kolejne porównania widzą większy zbiór.
+          Add wstawia całe zdanie bezpośrednio za zdaniem, z którym zostało połączone, i nie miesza ich jednostek.
         </li>
       </ul>
     </section>
@@ -433,22 +485,23 @@ function assessLine(ok: boolean, title: string, detail: string) {
 function DocumentAssessment({ world }: { world: PlayWorld }) {
   const report: PlayAssessment = useMemo(() => assessPlay(world), [world]);
   const novel = report.kept.length + report.missing.length;
+  const sentences = world.settings.sentenceUnits === true;
   return (
     <section className="play-card" aria-labelledby="play-assess-title">
       <header className="play-heading">
         <h2 id="play-assess-title">4. Ocena dokumentu</h2>
         <p>
-          Po całym scalaniu. Nowy fakt pochodzi z klasy B albo −A i nie było go w klasie A.
-          Duplikat to dodane zdanie, które zawiera fakt już obecny w źródle.
-          Klasa −A to fakty XF. Podzbiór to zdanie, którego wszystkie fakty siedzą w innym zdaniu.
+          Po całym scalaniu. {sentences ? "Nowe zdanie" : "Nowy fakt"} pochodzi z klasy B albo −A i nie było go w klasie A.
+          Duplikat to dodane zdanie, które zawiera {sentences ? "zdanie już obecne" : "fakt już obecny"} w źródle.
+          Klasa −A to {sentences ? "zdania XS" : "fakty XF"}. Podzbiór to zdanie, którego wszystkie jednostki siedzą w innym zdaniu.
         </p>
       </header>
       <p className="play-status">{report.success ? "Wszystkie cztery warunki spełnione" : "Któryś warunek nie zaszedł"}</p>
       <ul className="play-assess">
         {assessLine(
           report.missing.length === 0,
-          "Nowe fakty zostały",
-          novel === 0 ? "nie było nowych faktów" : report.missing.length === 0
+          sentences ? "Nowe zdania zostały" : "Nowe fakty zostały",
+          novel === 0 ? (sentences ? "nie było nowych zdań" : "nie było nowych faktów") : report.missing.length === 0
             ? `${report.kept.length} z ${novel}`
             : `${report.kept.length} z ${novel}, brakuje ${report.missing.join(", ")}`,
         )}
@@ -456,19 +509,19 @@ function DocumentAssessment({ world }: { world: PlayWorld }) {
           report.copied.length === 0,
           "Duplikaty się nie skopiowały",
           report.copied.length === 0
-            ? "żadne dodane zdanie nie powtarza faktu źródła"
+            ? `żadne dodane zdanie nie powtarza ${sentences ? "zdania" : "faktu"} źródła`
             : report.copied.map((item) => `${item.id} (${item.facts.join(", ")})`).join("; "),
         )}
         {assessLine(
           report.noise.length === 0,
           "Klasa −A odpadła",
-          report.noise.length === 0 ? "w dokumencie nie ma faktów XF" : `zostało ${report.noise.join(", ")}`,
+          report.noise.length === 0 ? `w dokumencie nie ma ${sentences ? "zdań XS" : "faktów XF"}` : `zostało ${report.noise.join(", ")}`,
         )}
         {assessLine(
           report.redundant.length === 0,
           "Żadne zdanie nie jest podzbiorem innego",
           report.redundant.length === 0
-            ? "zbiory faktów są niezależne"
+            ? (sentences ? "zdania są niezależne" : "zbiory faktów są niezależne")
             : report.redundant.map((item) => `${item.id} ⊂ ${item.inside}`).join(", "),
         )}
       </ul>

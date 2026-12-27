@@ -622,6 +622,33 @@ svg text {
   gap: 14px;
 }
 
+.research-settings {
+  border: 1px solid #ccc;
+  padding: 12px 16px;
+}
+
+.research-settings summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.research-settings[open] > :not(summary) {
+  margin-top: 12px;
+}
+
+.research-pdfs {
+  margin: 0;
+  padding-left: 24px;
+}
+
+.research-pdfs li + li {
+  margin-top: 8px;
+}
+
+.research-pdfs a {
+  font-weight: 600;
+}
+
 .research-experiment {
   display: flex;
   flex-direction: column;
@@ -980,6 +1007,72 @@ svg text {
   }
 }
 
+.play-sub {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.play-sub button {
+  border: 1px solid #111;
+  background: #fff;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+
+.play-sub button.is-on {
+  background: #111;
+  color: #fff;
+}
+
+.play-diverse {
+  display: grid;
+  gap: 14px;
+}
+
+.play-diverse-articles {
+  display: grid;
+  gap: 8px;
+}
+
+.play-diverse-article {
+  display: grid;
+  grid-template-columns: 7rem 7rem minmax(0, 1fr);
+  gap: 8px 12px;
+  align-items: start;
+}
+
+.play-diverse select {
+  width: 100%;
+  min-height: 32px;
+}
+
+.play-bin {
+  border: 0;
+  background: transparent;
+  padding: 4px 6px;
+  cursor: pointer;
+  font: inherit;
+}
+
+.play-bin.is-on {
+  background: #111;
+  color: #fff;
+}
+
+.play-bench-table td:first-child,
+.play-bench-table th:first-child {
+  max-width: 28ch;
+  white-space: normal;
+}
+
+.play-diverse-doc {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding-left: 20px;
+}
+
 .playground {
   align-items: stretch;
   min-width: 0;
@@ -1251,7 +1344,7 @@ svg text {
 }
 
 .play-doc-row.play-class-row {
-  grid-template-columns: 13rem repeat(3, minmax(0, 7rem));
+  grid-template-columns: 13rem repeat(5, minmax(0, 7rem));
 }
 
 .play-mix {
@@ -1499,7 +1592,8 @@ svg text {
   .play-heaps,
   .play-beat,
   .play-range,
-  .play-repeat-stats {
+  .play-repeat-stats,
+  .play-diverse-article {
     grid-template-columns: 1fr;
   }
 }

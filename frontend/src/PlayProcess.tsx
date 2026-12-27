@@ -184,7 +184,7 @@ export default function PlayProcess({ world }: { world: PlayWorld }) {
             <thead>
               <tr>
                 <th>Zdanie</th>
-                <th>Fakty</th>
+                <th>{world.settings.sentenceUnits ? "Zdanie klasy" : "Fakty"}</th>
               </tr>
             </thead>
             <tbody>
