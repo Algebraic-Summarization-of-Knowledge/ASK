@@ -24,8 +24,20 @@ export type PlaySettings = {
   /** Playground klas A / B / −A. Benchmark zostawia false i liniowy zanik w artykule. */
   classes: boolean;
   lambda: number;
-  /** Wewnątrz klasy A i B: średni cosinus z badania DiverseSumm zamiast lambdy. */
+  /** Wewnątrz klasy A: kształt z badań zamiast losowania z zakresu od–do. */
   researchIntra: boolean;
+  /** Waga sąsiadów klasy A, gdy włączony jest kształt z badań. */
+  researchNear: number;
+  /** Waga dalszych faktów klasy A, gdy włączony jest kształt z badań. */
+  researchFloor: number;
+  /** Waga sąsiadów klasy B, gdy włączony jest kształt z badań. */
+  researchNearB: number;
+  /** Waga dalszych faktów klasy B, gdy włączony jest kształt z badań. */
+  researchFloorB: number;
+  /** Waga sąsiadów klasy −A (X), gdy włączony jest kształt z badań. */
+  researchNearX: number;
+  /** Waga dalszych faktów klasy −A (X), gdy włączony jest kształt z badań. */
+  researchFloorX: number;
   /** Procent faktów A wymienianych z tyloma faktami B. */
   swapPercent: number;
   /** 60/20/20 dzieli fakty B, które zostały po zamianie. Suma to 100% tej reszty. */
@@ -38,6 +50,8 @@ export type PlaySettings = {
   /** Ten sam fakt może wejść do jednego zdania więcej niż raz. */
   repeatFacts: boolean;
   factsPerSentence: number;
+  /** Jedna jednostka klasy jest jednym zdaniem. Bez okna i bez kilku faktów w zdaniu. */
+  sentenceUnits: boolean;
   scoreMode: ScoreMode;
   duplicateFrom: number;
   duplicateTo: number;
@@ -106,6 +120,12 @@ export const PLAY_DEFAULTS: PlaySettings = {
   classes: false,
   lambda: 0.14,
   researchIntra: false,
+  researchNear: 0.47,
+  researchFloor: 0.38,
+  researchNearB: 0.47,
+  researchFloorB: 0.38,
+  researchNearX: 0.47,
+  researchFloorX: 0.38,
   swapPercent: 20,
   classMix: { a: 60, negA: 20, b: 20 },
   display: { aCoverage: true, bEntered: true, negA: true, purity: true },
@@ -114,6 +134,7 @@ export const PLAY_DEFAULTS: PlaySettings = {
   randomN: true,
   repeatFacts: false,
   factsPerSentence: 3,
+  sentenceUnits: false,
   scoreMode: "pairs",
   duplicateFrom: 0.9,
   duplicateTo: 1,
@@ -160,9 +181,10 @@ export function sanitizeSettings(input: PlaySettings): PlaySettings {
     noiseInject: clamp(input.noiseInject ?? 0, 0, 1),
     window,
     windowStep: Math.max(1, Math.round(Number.isFinite(input.windowStep) ? input.windowStep : 1) || 1),
-    randomN: input.randomN,
     repeatFacts: input.repeatFacts === true,
-    factsPerSentence: Math.max(1, Math.round(input.factsPerSentence) || 1),
+    factsPerSentence: input.sentenceUnits === true ? 1 : Math.max(1, Math.round(input.factsPerSentence) || 1),
+    sentenceUnits: input.sentenceUnits === true,
+    randomN: input.sentenceUnits === true ? false : input.randomN,
     scoreMode: input.scoreMode === "best" || input.scoreMode === "match" ? input.scoreMode : "pairs",
     duplicateFrom: duplicate.from,
     duplicateTo: duplicate.to,
@@ -175,6 +197,12 @@ export function sanitizeSettings(input: PlaySettings): PlaySettings {
     classes: input.classes === true,
     lambda: Math.max(0, Number.isFinite(input.lambda) ? input.lambda : PLAY_DEFAULTS.lambda),
     researchIntra: input.researchIntra === true,
+    researchNear: clamp(Number.isFinite(input.researchNear) ? input.researchNear : PLAY_DEFAULTS.researchNear, -1, 1),
+    researchFloor: clamp(Number.isFinite(input.researchFloor) ? input.researchFloor : PLAY_DEFAULTS.researchFloor, -1, 1),
+    researchNearB: clamp(Number.isFinite(input.researchNearB) ? input.researchNearB : PLAY_DEFAULTS.researchNearB, -1, 1),
+    researchFloorB: clamp(Number.isFinite(input.researchFloorB) ? input.researchFloorB : PLAY_DEFAULTS.researchFloorB, -1, 1),
+    researchNearX: clamp(Number.isFinite(input.researchNearX) ? input.researchNearX : PLAY_DEFAULTS.researchNearX, 0, 1),
+    researchFloorX: clamp(Number.isFinite(input.researchFloorX) ? input.researchFloorX : PLAY_DEFAULTS.researchFloorX, 0, 1),
     swapPercent: clamp(Math.round(Number.isFinite(input.swapPercent) ? input.swapPercent : PLAY_DEFAULTS.swapPercent), 0, 100),
     classMix: normalizeClassMix(input.classMix),
     display: displayOf(input.display),
@@ -269,10 +297,28 @@ export function cohortExcess(distance: number): number {
   return clamp((cohortIntra(gap) - COHORT_BASELINE) / span, 0, 1);
 }
 
+/** Podgląd tabeli: przekątna 1, poza nią jedna stała próbka z zakresu od–do. */
+export function classBandPreview(from: number, to: number, row: number, column: number): number {
+  if (row === column) return 1;
+  const low = Math.min(from, to);
+  const high = Math.max(from, to);
+  const left = Math.min(row, column);
+  const right = Math.max(row, column);
+  const unit = Math.sin(left * 12.9898 + right * 78.233) * 43758.5453;
+  return low + (unit - Math.floor(unit)) * (high - low);
+}
+
+/** Podgląd pary z dwóch różnych klas. Ten sam indeks nie oznacza tego samego faktu. */
+export function classCrossPreview(from: number, to: number, row: number, column: number): number {
+  const low = Math.max(0, Math.min(from, to));
+  const high = Math.max(0, Math.max(from, to));
+  const unit = Math.sin(row * 12.9898 + column * 78.233) * 43758.5453;
+  return low + (unit - Math.floor(unit)) * (high - low);
+}
+
 /**
- * Wewnątrz klasy. Lambda: „do” + („od” − „do”) · e^(−λ|i−j|).
- * Badania: ten sam fakt to 1. Od odległości 1 waga to podłoga + nadwyżka · (sąsiedzi − podłoga).
- * Przy `center` sąsiedzi i podłoga siedzą ciasno wokół środka zakresu, a sam zakres zostaje do losowania par między klasami.
+ * Kształt z badań. Ten sam fakt to 1. Od odległości 1 waga to „dalej” + nadwyżka · („sąsiedzi” − „dalej”).
+ * Przy `center` sąsiedzi i podłoga siedzą ciasno wokół środka zakresu B, a sam zakres zostaje do losowania par z klasą A.
  */
 export function intraClass(
   research: boolean,
@@ -296,16 +342,30 @@ export const CLASS_PLAY_DEFAULTS: PlaySettings = {
   ...PLAY_DEFAULTS,
   classes: true,
   lambda: 0.14,
-  researchIntra: true,
+  researchIntra: false,
+  researchNear: 0.47,
+  researchFloor: 0.38,
+  researchNearB: 0.47,
+  researchFloorB: 0.38,
+  researchNearX: 0.47,
+  researchFloorX: 0.38,
   scoreMode: "best",
   docs: [
-    { id: "A", facts: 100, simFrom: 0.47, simTo: 0.38, inject: 0 },
+    { id: "A", facts: 100, simFrom: 1, simTo: 0, inject: 0 },
     { id: "B", facts: 100, simFrom: 0.25, simTo: -0.25, inject: 0 },
   ],
   noiseFacts: 100,
   noiseFrom: 0,
-  noiseTo: -1,
+  noiseTo: 0.1,
   noiseInject: 0,
+};
+
+/** Te same klasy A, B i −A, ale każda jednostka jest jednym zdaniem. */
+export const SENTENCE_PLAY_DEFAULTS: PlaySettings = {
+  ...CLASS_PLAY_DEFAULTS,
+  sentenceUnits: true,
+  factsPerSentence: 1,
+  randomN: false,
 };
 
 export function nextArticleId(ids: string[]): string | null {
@@ -350,9 +410,28 @@ function uniform(rng: () => number, from: number, to: number): number {
   return low + rng() * (high - low);
 }
 
-function makeFacts(article: string, count: number): Fact[] {
+/** Jedna wylosowana waga na parę faktów. Znak minus daje relację klasy −A. */
+function drawClassPair(
+  crossed: Map<string, number>,
+  rng: () => number,
+  leftId: string,
+  rightId: string,
+  from: number,
+  to: number,
+  sign: number,
+): number {
+  const key = [leftId, rightId].sort().join("|");
+  const stored = crossed.get(key);
+  if (stored !== undefined) return stored;
+  const value = sign * uniform(rng, from, to);
+  crossed.set(key, value);
+  return value;
+}
+
+function makeFacts(article: string, count: number, sentences = false): Fact[] {
+  const mark = sentences ? "S" : "F";
   return Array.from({ length: count }, (_, index) => ({
-    id: `${article}F${index + 1}`,
+    id: `${article}${mark}${index + 1}`,
     article,
     index,
   }));
@@ -564,6 +643,14 @@ export function labelSimilarity(sim: number, settings: PlaySettings): PlayLabel 
 }
 
 function sentencesFrom(article: string, facts: Fact[], settings: PlaySettings, rng: () => number): BuiltSentence[] {
+  if (settings.sentenceUnits) {
+    return facts.map((fact, index) => ({
+      id: `${article}S${index + 1}`,
+      article,
+      facts: [fact],
+      text: fact.id,
+    }));
+  }
   return windowsOf(facts, settings.window, settings.windowStep).map((window, index) => {
     const count = drawCount(window.length, settings.factsPerSentence, settings.randomN, rng, settings.repeatFacts);
     const picked = sampleFacts(window, count, rng, settings.repeatFacts);
@@ -613,13 +700,13 @@ export function generatePlay(
 ): PlayWorld {
   const settings = sanitizeSettings(input);
   const groups = [
-    ...settings.docs.map((doc) => ({ ...doc, facts: makeFacts(doc.id, doc.facts) })),
+    ...settings.docs.map((doc) => ({ ...doc, facts: makeFacts(doc.id, doc.facts, settings.sentenceUnits) })),
     {
       id: "X",
       simFrom: settings.noiseFrom,
       simTo: settings.noiseTo,
       inject: settings.noiseInject,
-      facts: makeFacts("X", settings.noiseFacts),
+      facts: makeFacts("X", settings.noiseFacts, settings.sentenceUnits),
     },
   ];
   const source = groups[0];
@@ -636,18 +723,22 @@ export function generatePlay(
       const range = rangeOfArticle.get(left.article)!;
       const distance = Math.abs(left.index - right.index);
       if (settings.classes) {
-        if (left.article === "X") {
-          const positive = rangeOfArticle.get(source.id) ?? range;
-          return -intraClass(settings.researchIntra, positive.from, positive.to, settings.lambda, distance);
+        if (settings.researchIntra) {
+          if (left.article === "X") {
+            return intraClass(true, settings.researchNearX, settings.researchFloorX, settings.lambda, distance);
+          }
+          if (left.article === "B") {
+            return intraClass(true, settings.researchNearB, settings.researchFloorB, settings.lambda, distance);
+          }
+          return intraClass(true, settings.researchNear, settings.researchFloor, settings.lambda, distance);
         }
-        return intraClass(settings.researchIntra, range.from, range.to, settings.lambda, distance, left.article === "B");
+        const drawRange = left.article === "X" ? (rangeOfArticle.get(source.id) ?? range) : range;
+        const from = left.article === "X" ? Math.max(0, drawRange.from) : drawRange.from;
+        const to = left.article === "X" ? Math.max(0, drawRange.to) : drawRange.to;
+        return drawClassPair(crossed, rng, leftId, rightId, from, to, 1);
       }
       const span = Math.max(1, groups.find((group) => group.id === left.article)!.facts.length - 1);
       return decay(range.from, range.to, distance, span);
-    }
-    if (settings.classes && (left.article === "X" || right.article === "X") && (left.article === source.id || right.article === source.id)) {
-      const positive = rangeOfArticle.get(source.id)!;
-      return -intraClass(settings.researchIntra, positive.from, positive.to, settings.lambda, Math.abs(left.index - right.index));
     }
     const key = [leftId, rightId].sort().join("|");
     const stored = crossed.get(key);
@@ -656,7 +747,8 @@ export function generatePlay(
       ? "X"
       : left.article === source.id ? right.article : left.article;
     const range = rangeOfArticle.get(article)!;
-    const value = uniform(rng, range.from, range.to);
+    const drawn = uniform(rng, range.from, range.to);
+    const value = settings.classes && article === "X" ? Math.max(0, drawn) : drawn;
     crossed.set(key, value);
     return value;
   }
@@ -1073,19 +1165,22 @@ export function describeClassSettings(settings: PlaySettings): string[] {
   const classA = clean.docs.find((doc) => doc.id === "A");
   const classB = clean.docs.find((doc) => doc.id === "B");
   const mode = SCORE_MODES.find((item) => item.id === clean.scoreMode)?.label ?? clean.scoreMode;
-  const length = clean.randomN
-    ? `Liczba faktów w zdaniu jest losowana od 1 do ${clean.factsPerSentence}.`
-    : `Każde zdanie ma ${clean.factsPerSentence} faktów.`;
+  const unit = clean.sentenceUnits ? "zdań" : "faktów";
+  const length = clean.sentenceUnits
+    ? "Każde zdanie jest jedną jednostką klasy."
+    : clean.randomN
+      ? `Liczba faktów w zdaniu jest losowana od 1 do ${clean.factsPerSentence}.`
+      : `Każde zdanie ma ${clean.factsPerSentence} faktów.`;
   return [
-    `Klasa A: ${classA?.facts ?? 0} faktów, podobieństwo od ${classA?.simFrom ?? 0} do ${classA?.simTo ?? 0}.`,
-    `Klasa B: ${classB?.facts ?? 0} faktów, podobieństwo od ${classB?.simFrom ?? 0} do ${classB?.simTo ?? 0}.`,
-    `Klasa −A (X): ${clean.noiseFacts} faktów, podobieństwo od ${clean.noiseFrom} do ${clean.noiseTo}.`,
+    `Klasa A: ${classA?.facts ?? 0} ${unit}, podobieństwo od ${classA?.simFrom ?? 0} do ${classA?.simTo ?? 0}.`,
+    `Klasa B: ${classB?.facts ?? 0} ${unit}, podobieństwo od ${classB?.simFrom ?? 0} do ${classB?.simTo ?? 0}.`,
+    `Klasa −A (X): ${clean.noiseFacts} ${unit}, podobieństwo wobec innych klas od ${clean.noiseFrom} do ${clean.noiseTo}.`,
     clean.researchIntra
-      ? "Wewnątrz A: ten sam fakt 1, sąsiedzi «od», dalsze fakty «do». Spadek ma kształt nadwyżki z badań i kończy się około 8. pozycji. Wewnątrz B ten sam kształt wokół środka zakresu B. Relacja A do −A (X) jest wagą A ze znakiem minus."
-      : `Lambda: ${clean.lambda}. W klasie waga to „do” + („od” − „do”) · e^(−λ|i−j|). Relacja A do −A (X) jest tą wagą ze znakiem minus.`,
-    `Zamiana A ↔ B: ${clean.swapPercent}% faktów A. Te fakty A wchodzą do zbioru B poza skład 100%.`,
-    `Pozostałe fakty B: ${clean.classMix.a}% z reszty A, ${clean.classMix.negA}% z −A (X), ${clean.classMix.b}% własnych faktów B.`,
-    `Okno ${clean.window}, przesunięcie ${clean.windowStep}. ${length} ${clean.repeatFacts ? "Z powtórzeniami w zdaniu." : "Bez powtórzeń w zdaniu."}`,
+      ? `Wewnątrz A: ta sama jednostka 1, sąsiedzi ${clean.researchNear}, dalej ${clean.researchFloor}. Wewnątrz B: sąsiedzi ${clean.researchNearB}, dalej ${clean.researchFloorB}. Wewnątrz −A (X): sąsiedzi ${clean.researchNearX}, dalej ${clean.researchFloorX}. Spadek ma kształt nadwyżki z badań i kończy się około 8. pozycji. Pary −A z A albo z B losują się z zakresu −A i nie schodzą poniżej 0.`
+      : `Wewnątrz A, B i −A każda para różnych ${clean.sentenceUnits ? "zdań" : "faktów"} losuje wagę z zakresu od–do tej klasy. Dla −A ten zakres wewnątrz klasy jest zakresem A. Ta sama jednostka ma 1. Pary −A z A albo z B losują się z zakresu −A i nie schodzą poniżej 0.`,
+    `Zamiana A ↔ B: ${clean.swapPercent}% ${unit} A. Te jednostki A wchodzą do zbioru B poza skład 100%.`,
+    `Pozostałe ${unit} B: ${clean.classMix.a}% z reszty A, ${clean.classMix.negA}% z −A (X), ${clean.classMix.b}% własnych ${unit} B.`,
+    clean.sentenceUnits ? length : `Okno ${clean.window}, przesunięcie ${clean.windowStep}. ${length} ${clean.repeatFacts ? "Z powtórzeniami w zdaniu." : "Bez powtórzeń w zdaniu."}`,
     `Łączenie podobieństw: ${mode}.`,
     `Progi: D [${clean.duplicateFrom}; ${clean.duplicateTo}], F [${clean.fusionFrom}; ${clean.fusionTo}], Add [${clean.addFrom}; ${clean.addTo}], R [${clean.rejectFrom}; ${clean.rejectTo}].`,
   ];
@@ -1117,24 +1212,36 @@ export function runClassExperiments(input: PlaySettings, runs: number): ClassExp
     totals.purity += picture.aShare;
     const fromB = world.columnSentences.filter((sentence) => sentence.article === "B").length;
     const fromN = world.columnSentences.filter((sentence) => sentence.article === "X").length;
+    const units = world.settings.sentenceUnits;
     experiments.push({
       index: index + 1,
-      data: `Zdania: A ${world.rowSentences.length}, B ${fromB}, −A (X) ${fromN}. Fakty w zdaniach: A ${articleCount(sentences, "A")}, B ${articleCount(sentences, "B")}, −A (X) ${articleCount(sentences, "X")}. Długość zdań: ${shortest === longest ? shortest : `${shortest}–${longest}`}.`,
-      results: [
-        `Pokrycie zdań z faktem A: ${picture.aSentences} z ${picture.sentences} (${percentText(sentenceCoverage)}).`,
-        `Fakty A w dokumencie: ${picture.aFacts} z ${picture.aFactsSeen} (${percentText(factCoverage)}).`,
-        `Fakty B w dokumencie: ${picture.bFacts} z ${picture.bFactsSeen}.`,
-        `Fakty −A (X) w dokumencie: ${picture.negAFacts} z ${picture.negASeen}.`,
-        `Udział klasy A: ${percentText(picture.aShare)}.`,
-      ],
+      data: units
+        ? `Zdania: A ${world.rowSentences.length}, B ${fromB}, −A (X) ${fromN}. Zdania klas: A ${articleCount(sentences, "A")}, B ${articleCount(sentences, "B")}, −A (X) ${articleCount(sentences, "X")}. Jedno zdanie klasy na zdanie.`
+        : `Zdania: A ${world.rowSentences.length}, B ${fromB}, −A (X) ${fromN}. Fakty w zdaniach: A ${articleCount(sentences, "A")}, B ${articleCount(sentences, "B")}, −A (X) ${articleCount(sentences, "X")}. Długość zdań: ${shortest === longest ? shortest : `${shortest}–${longest}`}.`,
+      results: units
+        ? [
+          `Pokrycie zdań z klasy A: ${picture.aSentences} z ${picture.sentences} (${percentText(sentenceCoverage)}).`,
+          `Zdania A w dokumencie: ${picture.aFacts} z ${picture.aFactsSeen} (${percentText(factCoverage)}).`,
+          `Zdania B w dokumencie: ${picture.bFacts} z ${picture.bFactsSeen}.`,
+          `Zdania −A (X) w dokumencie: ${picture.negAFacts} z ${picture.negASeen}.`,
+          `Udział klasy A: ${percentText(picture.aShare)}.`,
+        ]
+        : [
+          `Pokrycie zdań z faktem A: ${picture.aSentences} z ${picture.sentences} (${percentText(sentenceCoverage)}).`,
+          `Fakty A w dokumencie: ${picture.aFacts} z ${picture.aFactsSeen} (${percentText(factCoverage)}).`,
+          `Fakty B w dokumencie: ${picture.bFacts} z ${picture.bFactsSeen}.`,
+          `Fakty −A (X) w dokumencie: ${picture.negAFacts} z ${picture.negASeen}.`,
+          `Udział klasy A: ${percentText(picture.aShare)}.`,
+        ],
     });
   }
+  const units = sanitizeSettings(input).sentenceUnits;
   const means = [
-    { label: "Pokrycie zdań z faktem A", value: percentText(totals.sentences / count) },
-    { label: "Fakty A w dokumencie", value: percentText(totals.facts / count) },
-    { label: "Fakty B w dokumencie", value: (totals.bEntered / count).toFixed(1) },
-    { label: "Fakty −A (X) w dokumencie", value: (totals.negAEntered / count).toFixed(1) },
-    { label: "Dokumenty z faktem −A (X)", value: `${totals.negAHits} z ${count}` },
+    { label: units ? "Pokrycie zdań z klasy A" : "Pokrycie zdań z faktem A", value: percentText(totals.sentences / count) },
+    { label: units ? "Zdania A w dokumencie" : "Fakty A w dokumencie", value: percentText(totals.facts / count) },
+    { label: units ? "Zdania B w dokumencie" : "Fakty B w dokumencie", value: (totals.bEntered / count).toFixed(1) },
+    { label: units ? "Zdania −A (X) w dokumencie" : "Fakty −A (X) w dokumencie", value: (totals.negAEntered / count).toFixed(1) },
+    { label: units ? "Dokumenty ze zdaniem −A (X)" : "Dokumenty z faktem −A (X)", value: `${totals.negAHits} z ${count}` },
     { label: "Udział klasy A", value: percentText(totals.purity / count) },
   ];
   return { runs: count, settings: describeClassSettings(input), experiments, means };
